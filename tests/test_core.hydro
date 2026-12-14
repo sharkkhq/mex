@@ -1,0 +1,617 @@
+// tests/test_core.hydro — Complete Verification & Adversarial Test Suite for sharkkhq/mex
+
+module_version 1, 0, 0
+
+import "std/mem.asm" as smem
+import "std/crypto/blake3.asm" as blake3
+import "mex/mex.asm" as mex
+import "mex/mex_mat.asm" as mmat
+import "mex/mex_filter.asm" as mflt
+import "mex/mex_text.asm" as mtxt
+
+region text
+
+function cstr_len(s: *const u8): usize
+    local n: usize = 0
+    while s[n] ~= 0 do
+        n += 1
+    end
+    return n
+end
+
+// Re-seals header CRC32C and payload BLAKE3 after an intentional mutation in a test buffer
+function reseal_mexb(buf: *u8, len: usize)
+    local hdr: mex.MexHeader
+    local _p: *u8 = smem.copy((&hdr) as *u8, buf, sizeof(mex.MexHeader))
+    blake3.hash(((buf as usize) + (hdr.payload_off as usize)) as *const u8, hdr.payload_bytes as usize, &hdr.payload_blake3[0], 32)
+    hdr.header_crc32c = mex.mex_header_crc32c(&hdr)
+    _p = smem.copy(buf, (&hdr) as *const u8, sizeof(mex.MexHeader))
+end
+
+// ============================================================================
+// Test 1: Static Multi-Chunk 0-ULP Lattice Round-Trip + qtangent32 + mex_filter
+// ============================================================================
+export function test_static_multichunk_and_filter(arena: *u8, arena_sz: usize): i32
+    if arena_sz < 65536 then return 1 end
+    local _p: *u8 = 0 as *u8
+
+    // Two adjacent chunks sharing exact physical lattice point (65535, 123, 45)
+    local chunks: [2]mex.MexVertexChunk
+    _p = smem.zero((&chunks[0]) as *u8, sizeof(mex.MexVertexChunk) * 2)
+    chunks[0].base_i32[0] = 0
+    chunks[0].base_i32[1] = 0
+    chunks[0].base_i32[2] = 0
+    chunks[0].first_vertex = 0
+    chunks[0].vertex_count = 3
+    chunks[0].first_meshlet = 0
+    chunks[0].meshlet_count = 1
+
+    chunks[1].base_i32[0] = 65535
+    chunks[1].base_i32[1] = 0
+    chunks[1].base_i32[2] = 0
+    chunks[1].first_vertex = 3
+    chunks[1].vertex_count = 3
+    chunks[1].first_meshlet = 1
+    chunks[1].meshlet_count = 1
+
+    local vpos: [6]mex.MexVpos
+    local rc: i32 = mex.mex_lattice_encode_vpos(0, 0, 0, &chunks[0], 0x00FF, &vpos[0])
+    if rc ~= mex.MEX_OK then return 2 end
+    rc = mex.mex_lattice_encode_vpos(65535, 123, 45, &chunks[0], 0x00FF, &vpos[1])
+    if rc ~= mex.MEX_OK then return 3 end
+    rc = mex.mex_lattice_encode_vpos(32768, 500, 10, &chunks[0], 0x00FF, &vpos[2])
+    if rc ~= mex.MEX_OK then return 4 end
+
+    rc = mex.mex_lattice_encode_vpos(65535, 123, 45, &chunks[1], 0x00FF, &vpos[3])
+    if rc ~= mex.MEX_OK then return 5 end
+    rc = mex.mex_lattice_encode_vpos(65600, 200, 45, &chunks[1], 0x00FF, &vpos[4])
+    if rc ~= mex.MEX_OK then return 6 end
+    rc = mex.mex_lattice_encode_vpos(65700, 123, 90, &chunks[1], 0x00FF, &vpos[5])
+    if rc ~= mex.MEX_OK then return 7 end
+
+    // Prove 0-ULP bit-identical f32 reconstruction across {-63, -14, 0, +40}
+    local exps: [4]i32
+    exps[0] = -63
+    exps[1] = -14
+    exps[2] = 0
+    exps[3] = 40
+    local ei: u32 = 0
+    while ei < 4 do
+        local sc, sc_rc = mex.mex_grid_scale_f32(exps[ei])
+        if sc_rc ~= mex.MEX_OK then return 8 end
+        local p0: mex.MexDecodedPos
+        local p1: mex.MexDecodedPos
+        if mex.mex_lattice_decode_pos(&chunks[0], &vpos[1], sc, &p0) ~= mex.MEX_OK then return 9 end
+        if mex.mex_lattice_decode_pos(&chunks[1], &vpos[3], sc, &p1) ~= mex.MEX_OK then return 10 end
+        if mex.mex_f32_to_bits(p0.x) ~= mex.mex_f32_to_bits(p1.x) then return 11 end
+        if mex.mex_f32_to_bits(p0.y) ~= mex.mex_f32_to_bits(p1.y) then return 12 end
+        if mex.mex_f32_to_bits(p0.z) ~= mex.mex_f32_to_bits(p1.z) then return 13 end
+        ei += 1
+    end
+
+    // qtangent32 pack/unpack round-trip
+    local qt: u32 = mex.mex_pack_qtangent32(0.1, -0.2, 0.3, 0.92736, -1.0)
+    local qf: mex.MexQuatFrame
+    mex.mex_unpack_qtangent32(qt, &qf)
+    if qf.b_sign ~= -1.0 then return 14 end
+    local qlen2: f32 = qf.qx * qf.qx + qf.qy * qf.qy + qf.qz * qf.qz + qf.qw * qf.qw
+    if qlen2 < 0.99 or qlen2 > 1.01 then return 15 end
+
+    local vattr: [6]mex.MexVattr
+    local i: u32 = 0
+    while i < 6 do
+        vattr[i].qtangent32 = qt
+        vattr[i].uv0_f16x2 = 0x3C003C00
+        i += 1
+    end
+
+    local mverts: [6]u16
+    mverts[0] = 0
+    mverts[1] = 1
+    mverts[2] = 2
+    mverts[3] = 0
+    mverts[4] = 1
+    mverts[5] = 2
+
+    local mtris: [8]u8
+    mtris[0] = 0
+    mtris[1] = 1
+    mtris[2] = 2
+    mtris[3] = 0
+    mtris[4] = 0
+    mtris[5] = 1
+    mtris[6] = 2
+    mtris[7] = 0
+
+    local mdesc: [2]mex.MexMeshletDesc
+    _p = smem.zero((&mdesc[0]) as *u8, sizeof(mex.MexMeshletDesc) * 2)
+    mdesc[0].bound_radius = 1.0
+    mdesc[0].chunk_and_mat = 0
+    mdesc[0].counts_flags_lod = 3 | (1 << 8) | (mex.MEX_MLT_F_STATIC_CONE_VALID << 16)
+    mdesc[1].bound_radius = 1.0
+    mdesc[1].mverts_byte_off = 6
+    mdesc[1].mtris_byte_off = 4
+    mdesc[1].chunk_and_mat = 1
+    mdesc[1].counts_flags_lod = 3 | (1 << 8) | (mex.MEX_MLT_F_STATIC_CONE_VALID << 16)
+
+    local mcones: [2]mex.MexMeshletCone
+    mcones[0].packed_cone = 0x7F007F00
+    mcones[1].packed_cone = 0x7F007F00
+
+    // Test mex_filter encode/decode bit-exact round-trip on VPOS, VATTR, MVERTS, MTRIS
+    local flt_enc: [64]u8
+    local flt_dec: [64]u8
+    local n1, e1 = mflt.mex_filter_encode(mex.MEX_SEC_VPOS, (&vpos[0]) as *const u8, sizeof(mex.MexVpos) * 6, &flt_enc[0], 64)
+    if e1 ~= mex.MEX_OK or n1 ~= 48 then return 16 end
+    local n2, e2 = mflt.mex_filter_decode(mex.MEX_SEC_VPOS, &flt_enc[0], n1, &flt_dec[0], 64)
+    if e2 ~= mex.MEX_OK or n2 ~= 48 or not smem.eq((&vpos[0]) as *const u8, &flt_dec[0], 48) then return 17 end
+
+    local n3, e3 = mflt.mex_filter_encode(mex.MEX_SEC_VATTR, (&vattr[0]) as *const u8, 48, &flt_enc[0], 64)
+    if e3 ~= mex.MEX_OK then return 18 end
+    local n4, e4 = mflt.mex_filter_decode(mex.MEX_SEC_VATTR, &flt_enc[0], n3, &flt_dec[0], 64)
+    if e4 ~= mex.MEX_OK or not smem.eq((&vattr[0]) as *const u8, &flt_dec[0], 48) then return 19 end
+
+    local n5, e5 = mflt.mex_filter_encode(mex.MEX_SEC_MVERTS, (&mverts[0]) as *const u8, 12, &flt_enc[0], 64)
+    if e5 ~= mex.MEX_OK then return 20 end
+    local n6, e6 = mflt.mex_filter_decode(mex.MEX_SEC_MVERTS, &flt_enc[0], n5, &flt_dec[0], 64)
+    if e6 ~= mex.MEX_OK or not smem.eq((&mverts[0]) as *const u8, &flt_dec[0], 12) then return 21 end
+
+    local n7, e7 = mflt.mex_filter_encode(mex.MEX_SEC_MTRIS, &mtris[0], 8, &flt_enc[0], 64)
+    if e7 ~= mex.MEX_OK then return 22 end
+    local n8, e8 = mflt.mex_filter_decode(mex.MEX_SEC_MTRIS, &flt_enc[0], n7, &flt_dec[0], 64)
+    if e8 ~= mex.MEX_OK or not smem.eq(&mtris[0], &flt_dec[0], 8) then return 23 end
+
+    // Build and validate static multi-chunk .mexb
+    local opts: mex.MexBuildOpts
+    _p = smem.zero((&opts) as *u8, sizeof(mex.MexBuildOpts))
+    opts.kind = mex.MEX_KIND_MESH
+    opts.page_shift = 0
+    opts.grid_exp = -14
+    opts.flags = mex.MEX_HDR_F_STATIC_MESH
+    opts.static_conservative_radius = 10.0
+    opts.vertex_count = 6
+    opts.meshlet_count = 2
+    opts.vchunk_count = 2
+
+    local secs: [7]mex.MexBuildSection
+    secs[0].kind = mex.MEX_SEC_VCHUNKS
+    secs[0].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[0].data = (&chunks[0]) as *const u8
+    secs[0].byte_len = 64
+    secs[0].elem_count = 2
+    secs[0].elem_stride = 32
+
+    secs[1].kind = mex.MEX_SEC_VPOS
+    secs[1].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[1].data = (&vpos[0]) as *const u8
+    secs[1].byte_len = 48
+    secs[1].elem_count = 6
+    secs[1].elem_stride = 8
+
+    secs[2].kind = mex.MEX_SEC_VATTR
+    secs[2].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[2].data = (&vattr[0]) as *const u8
+    secs[2].byte_len = 48
+    secs[2].elem_count = 6
+    secs[2].elem_stride = 8
+
+    secs[3].kind = mex.MEX_SEC_MVERTS
+    secs[3].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[3].data = (&mverts[0]) as *const u8
+    secs[3].byte_len = 12
+    secs[3].elem_count = 6
+    secs[3].elem_stride = 2
+
+    secs[4].kind = mex.MEX_SEC_MTRIS
+    secs[4].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[4].data = &mtris[0]
+    secs[4].byte_len = 8
+    secs[4].elem_count = 8
+    secs[4].elem_stride = 1
+
+    secs[5].kind = mex.MEX_SEC_MDESC
+    secs[5].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[5].data = (&mdesc[0]) as *const u8
+    secs[5].byte_len = 64
+    secs[5].elem_count = 2
+    secs[5].elem_stride = 32
+
+    secs[6].kind = mex.MEX_SEC_MCONES
+    secs[6].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[6].data = (&mcones[0]) as *const u8
+    secs[6].byte_len = 8
+    secs[6].elem_count = 2
+    secs[6].elem_stride = 4
+
+    local out_sz, b_rc = mex.mex_build_mexb(&opts, &secs[0], 7, arena, 32768)
+    if b_rc ~= mex.MEX_OK or out_sz == 0 then return 24 end
+
+    local scratch: *u8 = ((arena as usize) + 32768) as *u8
+    if mex.mex_validate_mexb(arena, out_sz, scratch, 32768) ~= mex.MEX_OK then return 25 end
+    return 0
+end
+
+// ============================================================================
+// Test 2: Skinned + Morphed Rig/Clip Round-Trip, Hamilton Quantization & Seam-Twins
+// ============================================================================
+export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i32
+    if arena_sz < 65536 then return 100 end
+    local _p: *u8 = 0 as *u8
+
+    // 1. Hamilton quantization & (weight DESC, joint_idx ASC) canonicalization on tied (0.5, 0.5)
+    local j_a: [4]u16
+    local w_a: [4]f32
+    j_a[0] = 7
+    j_a[1] = 3
+    j_a[2] = 9
+    j_a[3] = 0
+    w_a[0] = 0.5
+    w_a[1] = 0.5
+    w_a[2] = 0.0
+    w_a[3] = 0.0
+
+    local j_b: [4]u16
+    local w_b: [4]f32
+    j_b[0] = 3
+    j_b[1] = 7
+    j_b[2] = 0
+    j_b[3] = 12
+    w_b[0] = 0.5
+    w_b[1] = 0.5
+    w_b[2] = 0.0
+    w_b[3] = 0.0
+
+    local sk_a: mex.MexSkin4Compact
+    local sk_b: mex.MexSkin4Compact
+    if mex.mex_quantize_skin4_compact(&j_a[0], &w_a[0], &sk_a) ~= mex.MEX_OK then return 101 end
+    if mex.mex_quantize_skin4_compact(&j_b[0], &w_b[0], &sk_b) ~= mex.MEX_OK then return 102 end
+    if sk_a.joints_u8x4 ~= sk_b.joints_u8x4 or sk_a.weights_u8x4 ~= sk_b.weights_u8x4 then return 103 end
+
+    // Verify exact sum == 255 and joint 3 ordered before joint 7
+    local sum255: u32 = (sk_a.weights_u8x4 & 0xFF) + ((sk_a.weights_u8x4 >> 8) & 0xFF) + ((sk_a.weights_u8x4 >> 16) & 0xFF) + ((sk_a.weights_u8x4 >> 24) & 0xFF)
+    if sum255 ~= 255 then return 104 end
+    if (sk_a.joints_u8x4 & 0xFF) ~= 3 then return 105 end
+
+    // Verify MexSkin4Wide exact sum == 65535 on 1/3, 1/3, 1/3
+    local j_w: [4]u16
+    local w_w: [4]f32
+    j_w[0] = 500
+    j_w[1] = 200
+    j_w[2] = 300
+    j_w[3] = 0
+    w_w[0] = 0.33333334
+    w_w[1] = 0.33333334
+    w_w[2] = 0.33333334
+    w_w[3] = 0.0
+    local sk_w: mex.MexSkin4Wide
+    if mex.mex_quantize_skin4_wide(&j_w[0], &w_w[0], &sk_w) ~= mex.MEX_OK then return 106 end
+    local sum65535: u32 = (sk_w.weights_01 & 0xFFFF) + (sk_w.weights_01 >> 16) + (sk_w.weights_23 & 0xFFFF) + (sk_w.weights_23 >> 16)
+    if sum65535 ~= 65535 then return 107 end
+
+    // 2. Build valid skinned + morphed asset with 2 seam-twin vertices at (100, 200, 300)
+    local chunk: mex.MexVertexChunk
+    _p = smem.zero((&chunk) as *u8, sizeof(mex.MexVertexChunk))
+    chunk.vertex_count = 3
+    chunk.meshlet_count = 1
+
+    local vpos: [3]mex.MexVpos
+    if mex.mex_lattice_encode_vpos(100, 200, 300, &chunk, 0x01FF, &vpos[0]) ~= mex.MEX_OK then return 108 end
+    if mex.mex_lattice_encode_vpos(100, 200, 300, &chunk, 0x01FF, &vpos[1]) ~= mex.MEX_OK then return 109 end
+    if mex.mex_lattice_encode_vpos(500, 600, 700, &chunk, 0x00FF, &vpos[2]) ~= mex.MEX_OK then return 110 end
+
+    local vskin: [3]mex.MexSkin4Compact
+    _p = smem.copy((&vskin[0]) as *u8, (&sk_a) as *const u8, sizeof(mex.MexSkin4Compact))
+    _p = smem.copy((&vskin[1]) as *u8, (&sk_b) as *const u8, sizeof(mex.MexSkin4Compact))
+    _p = smem.copy((&vskin[2]) as *u8, (&sk_a) as *const u8, sizeof(mex.MexSkin4Compact))
+
+    local vmorph: [2]mex.MexMorphDelta
+    vmorph[0].vertex_and_target = 0 | (0 << 16)
+    vmorph[0].dxy_s16x2 = 0x00100020
+    vmorph[0].dz_dn_s16x2 = 0x00000030
+    vmorph[1].vertex_and_target = 1 | (0 << 16)
+    vmorph[1].dxy_s16x2 = 0x00100020
+    vmorph[1].dz_dn_s16x2 = 0x00000030
+
+    local bones: [2]mex.MexBone
+    _p = smem.zero((&bones[0]) as *u8, sizeof(mex.MexBone) * 2)
+    bones[0].name_hash = 1
+    bones[0].parent_idx = -1
+    bones[0].bind_q[3] = 1.0
+    bones[1].name_hash = 2
+    bones[1].parent_idx = 0
+    bones[1].bind_q[3] = 1.0
+
+    local clip: mex.MexClipHeader
+    _p = smem.zero((&clip) as *u8, sizeof(mex.MexClipHeader))
+    clip.name_hash = 42
+    clip.duration_sec = 1.0
+    clip.sample_rate_hz = 30.0
+
+    local opts: mex.MexBuildOpts
+    _p = smem.zero((&opts) as *u8, sizeof(mex.MexBuildOpts))
+    opts.kind = mex.MEX_KIND_ASSET
+    opts.page_shift = 0
+    opts.grid_exp = -14
+    opts.flags = mex.MEX_HDR_F_SKINNED | mex.MEX_HDR_F_MORPHED
+    opts.max_morph_disp_m = 0.05
+    opts.vertex_count = 3
+    opts.bone_count = 2
+    opts.clip_count = 1
+    opts.vchunk_count = 1
+
+    local secs: [6]mex.MexBuildSection
+    secs[0].kind = mex.MEX_SEC_VCHUNKS
+    secs[0].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[0].data = (&chunk) as *const u8
+    secs[0].byte_len = 32
+    secs[0].elem_count = 1
+    secs[0].elem_stride = 32
+
+    secs[1].kind = mex.MEX_SEC_VPOS
+    secs[1].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[1].data = (&vpos[0]) as *const u8
+    secs[1].byte_len = 24
+    secs[1].elem_count = 3
+    secs[1].elem_stride = 8
+
+    secs[2].kind = mex.MEX_SEC_VSKIN
+    secs[2].flags = mex.MEX_SEC_F_GPU_UPLOAD | mex.MEX_SEC_F_SKIN_4COMPACT
+    secs[2].data = (&vskin[0]) as *const u8
+    secs[2].byte_len = 24
+    secs[2].elem_count = 3
+    secs[2].elem_stride = 8
+
+    secs[3].kind = mex.MEX_SEC_VMORPH
+    secs[3].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    secs[3].data = (&vmorph[0]) as *const u8
+    secs[3].byte_len = 24
+    secs[3].elem_count = 2
+    secs[3].elem_stride = 12
+
+    secs[4].kind = mex.MEX_SEC_SKEL
+    secs[4].flags = 0
+    secs[4].data = (&bones[0]) as *const u8
+    secs[4].byte_len = 128
+    secs[4].elem_count = 2
+    secs[4].elem_stride = 64
+
+    secs[5].kind = mex.MEX_SEC_CLIPS
+    secs[5].flags = 0
+    secs[5].data = (&clip) as *const u8
+    secs[5].byte_len = 48
+    secs[5].elem_count = 1
+    secs[5].elem_stride = 48
+
+    local out_sz, b_rc = mex.mex_build_mexb(&opts, &secs[0], 6, arena, 32768)
+    if b_rc ~= mex.MEX_OK then return 111 end
+
+    local scratch: *u8 = ((arena as usize) + 32768) as *u8
+    if mex.mex_validate_mexb(arena, out_sz, scratch, 32768) ~= mex.MEX_OK then return 112 end
+
+    // 3. Inject intentional seam-twin skinning mismatch -> MUST fail with MEX_ERR_INVAL
+    vskin[1].weights_u8x4 ^= 0x00000101
+    local out_sz2, b_rc2 = mex.mex_build_mexb(&opts, &secs[0], 6, arena, 32768)
+    if b_rc2 ~= mex.MEX_OK then return 113 end
+    if mex.mex_validate_mexb(arena, out_sz2, scratch, 32768) ~= mex.MEX_ERR_INVAL then return 114 end
+
+    // 4. Mark vertex 1 with MEX_VFLAG_SPLIT_INTENTIONAL -> MUST pass
+    if mex.mex_lattice_encode_vpos(100, 200, 300, &chunk, 0x03FF, &vpos[1]) ~= mex.MEX_OK then return 115 end
+    local out_sz3, b_rc3 = mex.mex_build_mexb(&opts, &secs[0], 6, arena, 32768)
+    if b_rc3 ~= mex.MEX_OK then return 116 end
+    if mex.mex_validate_mexb(arena, out_sz3, scratch, 32768) ~= mex.MEX_OK then return 117 end
+
+    return 0
+end
+
+// ============================================================================
+// Test 3: .mex Text -> MEX_KIND_MAT & MEX_KIND_ASSET -> Unaligned +3 Round-Trip
+// ============================================================================
+export function test_text_and_unaligned_roundtrip(arena: *u8, arena_sz: usize): i32
+    if arena_sz < 262144 then return 200 end
+    local _p: *u8 = 0 as *u8
+
+    local scratch: *u8 = arena
+    local mexb_buf: *u8 = ((arena as usize) + 204800) as *u8
+    local unaligned_buf: *u8 = ((arena as usize) + 221184 + 3) as *u8 // intentional +3 misalignment!
+
+    // 1. Material-only .mex -> MEX_KIND_MAT
+    local mat_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\n\nref steel_alb blake3:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 hint \"tex/steel_alb.tex\"\nmaterial plate_steel\n    pipeline pbr_opaque\n    base_color 0.72 0.74 0.78 1\n    roughness 0.35\n    metallic 0.92\n    albedo_tex @steel_alb\n    flags two_sided\nend\n"
+    local mat_len: usize = cstr_len(mat_src)
+    local sz1, rc1 = mtxt.mex_text_compile_to_mexb(mat_src, mat_len, scratch, 204800, mexb_buf, 16384)
+    if rc1 ~= mex.MEX_OK or sz1 < 128 then return 201 end
+
+    // Copy to +3 unaligned buffer & validate container + MATS section
+    _p = smem.copy(unaligned_buf, mexb_buf, sz1)
+    if mex.mex_validate_mexb(unaligned_buf, sz1, scratch, 16384) ~= mex.MEX_OK then return 202 end
+
+    local hdr: mex.MexHeader
+    _p = smem.copy((&hdr) as *u8, unaligned_buf, sizeof(mex.MexHeader))
+    if hdr.kind ~= mex.MEX_KIND_MAT then return 203 end
+
+    local mats_sec: mex.MexSectionDesc
+    if mex.mex_find_section(unaligned_buf, sz1, mex.MEX_SEC_MATS, &mats_sec) ~= mex.MEX_OK then return 204 end
+    local mats_ptr: *const u8 = ((unaligned_buf as usize) + (mats_sec.byte_off as usize)) as *const u8
+    if mmat.mex_validate_mats(mats_ptr, mats_sec.byte_len as usize) ~= mex.MEX_OK then return 205 end
+
+    // Deterministic writer round-trip (with -0.0 canonicalization)
+    local mp: mmat.MexMaterialParams
+    mmat.mex_mat_params_default(&mp)
+    mp.base_color_factor[0] = -0.0
+    mp.roughness_factor = 0.25
+    mp.metallic_factor = 0.75
+    mp.material_flags = mmat.MEX_MAT_F_DOUBLE_SIDED
+    local txt_out: [512]u8
+    local tlen, wrc = mtxt.mex_text_write_material("gold", 4, &mp, &txt_out[0], 512)
+    if wrc ~= mex.MEX_OK or tlen == 0 then return 206 end
+    local sz_w, rc_w = mtxt.mex_text_compile_to_mexb(&txt_out[0], tlen, scratch, 204800, mexb_buf, 16384)
+    if rc_w ~= mex.MEX_OK then return 207 end
+    if mex.mex_validate_mexb(mexb_buf, sz_w, scratch, 16384) ~= mex.MEX_OK then return 208 end
+
+    // 2. Inline mesh + material .mex -> MEX_KIND_ASSET + unaligned +3 validation
+    local asset_src: *const u8 = "mex 1\nunits cm\ncoords y-up right-handed\n\nmaterial clay\n    base_color 0.8 0.5 0.4 1\n    roughness 0.6\n    metallic 0\nend\n\nmesh tri_prop\n    v 0 0 0 0 1 0 0 0\n    v 100 0 0 0 1 0 1 0\n    v 0 100 0 0 1 0 0 1\n    tri 0 1 2\nend\n"
+    local asset_len: usize = cstr_len(asset_src)
+    local sz2, rc2 = mtxt.mex_text_compile_to_mexb(asset_src, asset_len, scratch, 204800, mexb_buf, 16384)
+    if rc2 ~= mex.MEX_OK or sz2 < 128 then return 209 end
+
+    _p = smem.copy(unaligned_buf, mexb_buf, sz2)
+    if mex.mex_validate_mexb(unaligned_buf, sz2, scratch, 16384) ~= mex.MEX_OK then return 210 end
+    _p = smem.copy((&hdr) as *u8, unaligned_buf, sizeof(mex.MexHeader))
+    if hdr.kind ~= mex.MEX_KIND_ASSET or hdr.vertex_count ~= 3 then return 211 end
+
+    return 0
+end
+
+// ============================================================================
+// Test 4: Full Adversarial Matrix
+// ============================================================================
+export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
+    if arena_sz < 393216 then return 300 end
+    local _p: *u8 = 0 as *u8
+
+    local scratch: *u8 = arena
+    local bin_buf: *u8 = ((arena as usize) + 204800) as *u8
+    local gen_buf: *u8 = ((arena as usize) + 221184) as *u8
+
+    // Case 1: SKINNED + MCONES -> MEX_ERR_INVAL
+    local cone: mex.MexMeshletCone
+    cone.packed_cone = 0x7F007F00
+    local opts: mex.MexBuildOpts
+    _p = smem.zero((&opts) as *u8, sizeof(mex.MexBuildOpts))
+    opts.kind = mex.MEX_KIND_MESH
+    opts.page_shift = 0
+    opts.grid_exp = -14
+    opts.flags = mex.MEX_HDR_F_SKINNED
+    local sec1: mex.MexBuildSection
+    sec1.kind = mex.MEX_SEC_MCONES
+    sec1.flags = mex.MEX_SEC_F_GPU_UPLOAD
+    sec1.data = (&cone) as *const u8
+    sec1.byte_len = 4
+    sec1.elem_count = 1
+    sec1.elem_stride = 4
+    local sz, rc = mex.mex_build_mexb(&opts, &sec1, 1, bin_buf, 16384)
+    if rc ~= mex.MEX_OK then return 301 end
+    if mex.mex_validate_mexb(bin_buf, sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 302 end
+
+    // Case 2: SKINNED + STATIC_CONE_VALID in MDESC -> MEX_ERR_INVAL
+    local md: mex.MexMeshletDesc
+    _p = smem.zero((&md) as *u8, sizeof(mex.MexMeshletDesc))
+    md.counts_flags_lod = 3 | (1 << 8) | (mex.MEX_MLT_F_STATIC_CONE_VALID << 16)
+    sec1.kind = mex.MEX_SEC_MDESC
+    sec1.data = (&md) as *const u8
+    sec1.byte_len = 32
+    sec1.elem_count = 1
+    sec1.elem_stride = 32
+    local sz2, rc2 = mex.mex_build_mexb(&opts, &sec1, 1, bin_buf, 16384)
+    if rc2 ~= mex.MEX_OK then return 303 end
+    if mex.mex_validate_mexb(bin_buf, sz2, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 304 end
+
+    // Case 3: Bone cycle (parent_idx >= self_idx) -> MEX_ERR_INVAL
+    local bones: [2]mex.MexBone
+    _p = smem.zero((&bones[0]) as *u8, sizeof(mex.MexBone) * 2)
+    bones[0].parent_idx = -1
+    bones[1].parent_idx = 1 // illegal self-cycle!
+    opts.flags = 0
+    sec1.kind = mex.MEX_SEC_SKEL
+    sec1.flags = 0
+    sec1.data = (&bones[0]) as *const u8
+    sec1.byte_len = 128
+    sec1.elem_count = 2
+    sec1.elem_stride = 64
+    local sz3, rc3 = mex.mex_build_mexb(&opts, &sec1, 1, bin_buf, 16384)
+    if rc3 ~= mex.MEX_OK then return 305 end
+    if mex.mex_validate_mexb(bin_buf, sz3, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 306 end
+
+    // Case 4: Bad grid_exp (-64, +41) & mismatched scale_f32
+    local _sc0, r_lo = mex.mex_grid_scale_f32(-64)
+    if r_lo ~= mex.MEX_ERR_INVAL then return 307 end
+    local _sc1, r_hi = mex.mex_grid_scale_f32(41)
+    if r_hi ~= mex.MEX_ERR_INVAL then return 308 end
+    if mex.mex_verify_grid_scale(-14, 1.0) then return 309 end
+
+    // Case 5: MexMaterialParams adversarial checks (NaN, roughness=0.0, samp_idx=255, unknown flags)
+    local mp: mmat.MexMaterialParams
+    mmat.mex_mat_params_default(&mp)
+    mp.roughness_factor = 0.0
+    if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 310 end
+
+    mmat.mex_mat_params_default(&mp)
+    mp.base_color_factor[0] = mex.mex_bits_to_f32(0x7FC00000) // quiet NaN
+    if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 311 end
+
+    mmat.mex_mat_params_default(&mp)
+    mp.tex_bindless_idx[0] = 0xFF000001 // samp_idx=255 with non-unbound tex_idx
+    if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 312 end
+
+    mmat.mex_mat_params_default(&mp)
+    mp.material_flags = 0x1000 // unknown flag bit
+    if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 313 end
+
+    // Case 6: UTF-8 BOM in .mex -> MEX_ERR_SYNTAX
+    local bom_txt: [48]u8
+    bom_txt[0] = 0xEF
+    bom_txt[1] = 0xBB
+    bom_txt[2] = 0xBF
+    _p = smem.copy(&bom_txt[3], "mex 1\nunits m\ncoords y-up right-handed\n", 39)
+    local _b0, bom_rc = mtxt.mex_text_compile_to_mexb(&bom_txt[0], 42, scratch, 204800, bin_buf, 16384)
+    if bom_rc ~= mex.MEX_ERR_SYNTAX then return 314 end
+
+    // Case 7: Bare CR in .mex -> MEX_ERR_SYNTAX
+    local cr_txt: [48]u8
+    _p = smem.copy(&cr_txt[0], "mex 1\nunits m\ncoords y-up right-handed\n", 39)
+    cr_txt[5] = 13 // bare CR without LF
+    local _b1, cr_rc = mtxt.mex_text_compile_to_mexb(&cr_txt[0], 39, scratch, 204800, bin_buf, 16384)
+    if cr_rc ~= mex.MEX_ERR_SYNTAX then return 315 end
+
+    // Case 8: 4096 inline vertices in .mex -> MEX_ERR_LIMIT
+    local gpos: usize = 0
+    _p = smem.copy(gen_buf, "mex 1\nunits m\ncoords y-up right-handed\nmesh big\n", 48)
+    gpos = 48
+    local vi: u32 = 0
+    while vi < 4096 do
+        _p = smem.copy(((gen_buf as usize) + gpos) as *u8, "v 0 0 0 0 1 0 0 0\n", 18)
+        gpos += 18
+        vi += 1
+    end
+    _p = smem.copy(((gen_buf as usize) + gpos) as *u8, "end\n", 4)
+    gpos += 4
+    local _b2, lim_rc = mtxt.mex_text_compile_to_mexb(gen_buf, gpos, scratch, 204800, bin_buf, 16384)
+    if lim_rc ~= mex.MEX_ERR_LIMIT then return 316 end
+
+    // Case 9: Forward/undefined @ref -> MEX_ERR_INVAL
+    local fwd_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\nmaterial m\n    albedo_tex @missing\nend\n"
+    local _b3, fwd_rc = mtxt.mex_text_compile_to_mexb(fwd_src, cstr_len(fwd_src), scratch, 204800, bin_buf, 16384)
+    if fwd_rc ~= mex.MEX_ERR_INVAL then return 317 end
+
+    // Case 10: "../" traversal in MREF hint -> MEX_ERR_INVAL
+    local trav_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\nref bad blake3:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 hint \"../secret.tex\"\n"
+    local _b4, trav_rc = mtxt.mex_text_compile_to_mexb(trav_src, cstr_len(trav_src), scratch, 204800, bin_buf, 16384)
+    if trav_rc ~= mex.MEX_ERR_INVAL then return 318 end
+
+    // Case 11..13: Unknown header flags, bad header_crc32c, bad payload_blake3
+    bones[1].parent_idx = 0
+    local sz4, rc4 = mex.mex_build_mexb(&opts, &sec1, 1, bin_buf, 16384)
+    if rc4 ~= mex.MEX_OK then return 319 end
+    if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_OK then return 320 end
+
+    // Mutate payload byte -> bad payload_blake3 -> MEX_ERR_CORRUPT
+    bin_buf[sz4 - 1] ^= 0xFF
+    if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_CORRUPT then return 321 end
+    bin_buf[sz4 - 1] ^= 0xFF
+
+    // Mutate header_crc32c -> MEX_ERR_CORRUPT
+    bin_buf[0x1C] ^= 0x01
+    if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_CORRUPT then return 322 end
+    bin_buf[0x1C] ^= 0x01
+
+    // Mutate header flags to unknown bit (1 << 10) + reseal -> MEX_ERR_INVAL
+    local hdr: mex.MexHeader
+    _p = smem.copy((&hdr) as *u8, bin_buf, sizeof(mex.MexHeader))
+    hdr.flags = 1 << 10
+    _p = smem.copy(bin_buf, (&hdr) as *const u8, sizeof(mex.MexHeader))
+    reseal_mexb(bin_buf, sz4)
+    if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 323 end
+
+    return 0
+end
+
+end // region text

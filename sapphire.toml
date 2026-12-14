@@ -1,0 +1,3 @@
+# MEX v1 — Unified 3D Meshlet, Rig, Clip, BrickTree SDF & GPU Material Exchange Container
+[packages]
+mex = "mex"
