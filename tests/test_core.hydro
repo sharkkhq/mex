@@ -19,11 +19,11 @@ function cstr_len(s: *const u8): usize
     return n
 end
 
-// Re-seals header CRC32C and payload BLAKE3 after an intentional mutation in a test buffer
+// Re-seals header CRC32C and full-container [0x80..file_bytes) BLAKE3 after an intentional mutation
 function reseal_mexb(buf: *u8, len: usize)
     local hdr: mex.MexHeader
     local _p: *u8 = smem.copy((&hdr) as *u8, buf, sizeof(mex.MexHeader))
-    blake3.hash(((buf as usize) + (hdr.payload_off as usize)) as *const u8, hdr.payload_bytes as usize, &hdr.payload_blake3[0], 32)
+    blake3.hash(((buf as usize) + 128) as *const u8, (hdr.file_bytes - 128) as usize, &hdr.payload_blake3[0], 32)
     hdr.header_crc32c = mex.mex_header_crc32c(&hdr)
     _p = smem.copy(buf, (&hdr) as *const u8, sizeof(mex.MexHeader))
 end
@@ -312,14 +312,15 @@ export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i3
     vmorph[1].dxy_s16x2 = 0x00100020
     vmorph[1].dz_dn_s16x2 = 0x00000030
 
-    local bones: [2]mex.MexBone
-    _p = smem.zero((&bones[0]) as *u8, sizeof(mex.MexBone) * 2)
-    bones[0].name_hash = 1
-    bones[0].parent_idx = -1
-    bones[0].bind_q[3] = 1.0
-    bones[1].name_hash = 2
-    bones[1].parent_idx = 0
-    bones[1].bind_q[3] = 1.0
+    local bones: [8]mex.MexBone
+    _p = smem.zero((&bones[0]) as *u8, sizeof(mex.MexBone) * 8)
+    local bi: u32 = 0
+    while bi < 8 do
+        bones[bi].name_hash = bi + 1
+        bones[bi].parent_idx = (bi as i32) - 1
+        bones[bi].bind_q[3] = 1.0
+        bi += 1
+    end
 
     local clip: mex.MexClipHeader
     _p = smem.zero((&clip) as *u8, sizeof(mex.MexClipHeader))
@@ -335,7 +336,7 @@ export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i3
     opts.flags = mex.MEX_HDR_F_SKINNED | mex.MEX_HDR_F_MORPHED
     opts.max_morph_disp_m = 0.05
     opts.vertex_count = 3
-    opts.bone_count = 2
+    opts.bone_count = 8
     opts.clip_count = 1
     opts.vchunk_count = 1
 
@@ -371,8 +372,8 @@ export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i3
     secs[4].kind = mex.MEX_SEC_SKEL
     secs[4].flags = 0
     secs[4].data = (&bones[0]) as *const u8
-    secs[4].byte_len = 128
-    secs[4].elem_count = 2
+    secs[4].byte_len = 512
+    secs[4].elem_count = 8
     secs[4].elem_stride = 64
 
     secs[5].kind = mex.MEX_SEC_CLIPS
@@ -388,8 +389,18 @@ export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i3
     local scratch: *u8 = ((arena as usize) + 32768) as *u8
     if mex.mex_validate_mexb(arena, out_sz, scratch, 32768) ~= mex.MEX_OK then return 112 end
 
-    // 3. Inject intentional seam-twin skinning mismatch -> MUST fail with MEX_ERR_INVAL
-    vskin[1].weights_u8x4 ^= 0x00000101
+    // 3. Inject intentional seam-twin skinning mismatch (valid sum 255, different weights) -> MUST fail with MEX_ERR_INVAL
+    local j_m: [4]u16
+    local w_m: [4]f32
+    j_m[0] = 3
+    j_m[1] = 7
+    j_m[2] = 0
+    j_m[3] = 0
+    w_m[0] = 0.6
+    w_m[1] = 0.4
+    w_m[2] = 0.0
+    w_m[3] = 0.0
+    if mex.mex_quantize_skin4_compact(&j_m[0], &w_m[0], &vskin[1]) ~= mex.MEX_OK then return 113 end
     local out_sz2, b_rc2 = mex.mex_build_mexb(&opts, &secs[0], 6, arena, 32768)
     if b_rc2 ~= mex.MEX_OK then return 113 end
     if mex.mex_validate_mexb(arena, out_sz2, scratch, 32768) ~= mex.MEX_ERR_INVAL then return 114 end
@@ -407,17 +418,17 @@ end
 // Test 3: .mex Text -> MEX_KIND_MAT & MEX_KIND_ASSET -> Unaligned +3 Round-Trip
 // ============================================================================
 export function test_text_and_unaligned_roundtrip(arena: *u8, arena_sz: usize): i32
-    if arena_sz < 262144 then return 200 end
+    if arena_sz < 327680 then return 200 end
     local _p: *u8 = 0 as *u8
 
     local scratch: *u8 = arena
-    local mexb_buf: *u8 = ((arena as usize) + 204800) as *u8
-    local unaligned_buf: *u8 = ((arena as usize) + 221184 + 3) as *u8 // intentional +3 misalignment!
+    local mexb_buf: *u8 = ((arena as usize) + 262144) as *u8
+    local unaligned_buf: *u8 = ((arena as usize) + 278528 + 3) as *u8 // intentional +3 misalignment!
 
     // 1. Material-only .mex -> MEX_KIND_MAT
     local mat_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\n\nref steel_alb blake3:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 hint \"tex/steel_alb.tex\"\nmaterial plate_steel\n    pipeline pbr_opaque\n    base_color 0.72 0.74 0.78 1\n    roughness 0.35\n    metallic 0.92\n    albedo_tex @steel_alb\n    flags two_sided\nend\n"
     local mat_len: usize = cstr_len(mat_src)
-    local sz1, rc1 = mtxt.mex_text_compile_to_mexb(mat_src, mat_len, scratch, 204800, mexb_buf, 16384)
+    local sz1, rc1 = mtxt.mex_text_compile_to_mexb(mat_src, mat_len, scratch, 262144, mexb_buf, 16384)
     if rc1 ~= mex.MEX_OK or sz1 < 128 then return 201 end
 
     // Copy to +3 unaligned buffer & validate container + MATS section
@@ -433,24 +444,31 @@ export function test_text_and_unaligned_roundtrip(arena: *u8, arena_sz: usize): 
     local mats_ptr: *const u8 = ((unaligned_buf as usize) + (mats_sec.byte_off as usize)) as *const u8
     if mmat.mex_validate_mats(mats_ptr, mats_sec.byte_len as usize) ~= mex.MEX_OK then return 205 end
 
-    // Deterministic writer round-trip (with -0.0 canonicalization)
+    // Deterministic writer round-trip (with -0.0 canonicalization + extra PBR fields)
     local mp: mmat.MexMaterialParams
     mmat.mex_mat_params_default(&mp)
     mp.base_color_factor[0] = -0.0
+    mp.emissive_factor_and_ior[0] = 0.5
     mp.roughness_factor = 0.25
     mp.metallic_factor = 0.75
-    mp.material_flags = mmat.MEX_MAT_F_DOUBLE_SIDED
+    mp.clearcoat_factor = 0.5
+    mp.clearcoat_roughness = 0.12
+    mp.material_flags = mmat.MEX_MAT_F_DOUBLE_SIDED | mmat.MEX_MAT_F_CLEARCOAT
     local txt_out: [512]u8
     local tlen, wrc = mtxt.mex_text_write_material("gold", 4, &mp, &txt_out[0], 512)
     if wrc ~= mex.MEX_OK or tlen == 0 then return 206 end
-    local sz_w, rc_w = mtxt.mex_text_compile_to_mexb(&txt_out[0], tlen, scratch, 204800, mexb_buf, 16384)
+    local sz_w, rc_w = mtxt.mex_text_compile_to_mexb(&txt_out[0], tlen, scratch, 262144, mexb_buf, 16384)
     if rc_w ~= mex.MEX_OK then return 207 end
     if mex.mex_validate_mexb(mexb_buf, sz_w, scratch, 16384) ~= mex.MEX_OK then return 208 end
+
+    // Reject invalid material identifier in writer
+    local _bad_n, bad_wrc = mtxt.mex_text_write_material("bad name", 8, &mp, &txt_out[0], 512)
+    if bad_wrc ~= mex.MEX_ERR_SYNTAX then return 212 end
 
     // 2. Inline mesh + material .mex -> MEX_KIND_ASSET + unaligned +3 validation
     local asset_src: *const u8 = "mex 1\nunits cm\ncoords y-up right-handed\n\nmaterial clay\n    base_color 0.8 0.5 0.4 1\n    roughness 0.6\n    metallic 0\nend\n\nmesh tri_prop\n    v 0 0 0 0 1 0 0 0\n    v 100 0 0 0 1 0 1 0\n    v 0 100 0 0 1 0 0 1\n    tri 0 1 2\nend\n"
     local asset_len: usize = cstr_len(asset_src)
-    local sz2, rc2 = mtxt.mex_text_compile_to_mexb(asset_src, asset_len, scratch, 204800, mexb_buf, 16384)
+    local sz2, rc2 = mtxt.mex_text_compile_to_mexb(asset_src, asset_len, scratch, 262144, mexb_buf, 16384)
     if rc2 ~= mex.MEX_OK or sz2 < 128 then return 209 end
 
     _p = smem.copy(unaligned_buf, mexb_buf, sz2)
@@ -462,15 +480,15 @@ export function test_text_and_unaligned_roundtrip(arena: *u8, arena_sz: usize): 
 end
 
 // ============================================================================
-// Test 4: Full Adversarial Matrix
+// Test 4: Full Adversarial Matrix + Audit Regression Proofs
 // ============================================================================
 export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
-    if arena_sz < 393216 then return 300 end
+    if arena_sz < 458752 then return 300 end
     local _p: *u8 = 0 as *u8
 
     local scratch: *u8 = arena
-    local bin_buf: *u8 = ((arena as usize) + 204800) as *u8
-    local gen_buf: *u8 = ((arena as usize) + 221184) as *u8
+    local bin_buf: *u8 = ((arena as usize) + 262144) as *u8
+    local gen_buf: *u8 = ((arena as usize) + 278528) as *u8
 
     // Case 1: SKINNED + MCONES -> MEX_ERR_INVAL
     local cone: mex.MexMeshletCone
@@ -495,7 +513,9 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     // Case 2: SKINNED + STATIC_CONE_VALID in MDESC -> MEX_ERR_INVAL
     local md: mex.MexMeshletDesc
     _p = smem.zero((&md) as *u8, sizeof(mex.MexMeshletDesc))
+    md.bound_radius = 1.0
     md.counts_flags_lod = 3 | (1 << 8) | (mex.MEX_MLT_F_STATIC_CONE_VALID << 16)
+    opts.meshlet_count = 1
     sec1.kind = mex.MEX_SEC_MDESC
     sec1.data = (&md) as *const u8
     sec1.byte_len = 32
@@ -511,6 +531,8 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     bones[0].parent_idx = -1
     bones[1].parent_idx = 1 // illegal self-cycle!
     opts.flags = 0
+    opts.meshlet_count = 0
+    opts.bone_count = 2
     sec1.kind = mex.MEX_SEC_SKEL
     sec1.flags = 0
     sec1.data = (&bones[0]) as *const u8
@@ -552,14 +574,14 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     bom_txt[1] = 0xBB
     bom_txt[2] = 0xBF
     _p = smem.copy(&bom_txt[3], "mex 1\nunits m\ncoords y-up right-handed\n", 39)
-    local _b0, bom_rc = mtxt.mex_text_compile_to_mexb(&bom_txt[0], 42, scratch, 204800, bin_buf, 16384)
+    local _b0, bom_rc = mtxt.mex_text_compile_to_mexb(&bom_txt[0], 42, scratch, 262144, bin_buf, 16384)
     if bom_rc ~= mex.MEX_ERR_SYNTAX then return 314 end
 
     // Case 7: Bare CR in .mex -> MEX_ERR_SYNTAX
     local cr_txt: [48]u8
     _p = smem.copy(&cr_txt[0], "mex 1\nunits m\ncoords y-up right-handed\n", 39)
     cr_txt[5] = 13 // bare CR without LF
-    local _b1, cr_rc = mtxt.mex_text_compile_to_mexb(&cr_txt[0], 39, scratch, 204800, bin_buf, 16384)
+    local _b1, cr_rc = mtxt.mex_text_compile_to_mexb(&cr_txt[0], 39, scratch, 262144, bin_buf, 16384)
     if cr_rc ~= mex.MEX_ERR_SYNTAX then return 315 end
 
     // Case 8: 4096 inline vertices in .mex -> MEX_ERR_LIMIT
@@ -574,20 +596,20 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     end
     _p = smem.copy(((gen_buf as usize) + gpos) as *u8, "end\n", 4)
     gpos += 4
-    local _b2, lim_rc = mtxt.mex_text_compile_to_mexb(gen_buf, gpos, scratch, 204800, bin_buf, 16384)
+    local _b2, lim_rc = mtxt.mex_text_compile_to_mexb(gen_buf, gpos, scratch, 262144, bin_buf, 16384)
     if lim_rc ~= mex.MEX_ERR_LIMIT then return 316 end
 
     // Case 9: Forward/undefined @ref -> MEX_ERR_INVAL
     local fwd_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\nmaterial m\n    albedo_tex @missing\nend\n"
-    local _b3, fwd_rc = mtxt.mex_text_compile_to_mexb(fwd_src, cstr_len(fwd_src), scratch, 204800, bin_buf, 16384)
+    local _b3, fwd_rc = mtxt.mex_text_compile_to_mexb(fwd_src, cstr_len(fwd_src), scratch, 262144, bin_buf, 16384)
     if fwd_rc ~= mex.MEX_ERR_INVAL then return 317 end
 
     // Case 10: "../" traversal in MREF hint -> MEX_ERR_INVAL
     local trav_src: *const u8 = "mex 1\nunits m\ncoords y-up right-handed\nref bad blake3:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 hint \"../secret.tex\"\n"
-    local _b4, trav_rc = mtxt.mex_text_compile_to_mexb(trav_src, cstr_len(trav_src), scratch, 204800, bin_buf, 16384)
+    local _b4, trav_rc = mtxt.mex_text_compile_to_mexb(trav_src, cstr_len(trav_src), scratch, 262144, bin_buf, 16384)
     if trav_rc ~= mex.MEX_ERR_INVAL then return 318 end
 
-    // Case 11..13: Unknown header flags, bad header_crc32c, bad payload_blake3
+    // Case 11..13: Unknown header flags, bad header_crc32c, bad payload_blake3, tampered MexSectionDesc
     bones[1].parent_idx = 0
     local sz4, rc4 = mex.mex_build_mexb(&opts, &sec1, 1, bin_buf, 16384)
     if rc4 ~= mex.MEX_OK then return 319 end
@@ -597,6 +619,11 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     bin_buf[sz4 - 1] ^= 0xFF
     if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_CORRUPT then return 321 end
     bin_buf[sz4 - 1] ^= 0xFF
+
+    // HIGH #4: Mutate MexSectionDesc byte at +0x84 without updating BLAKE3 -> MEX_ERR_CORRUPT!
+    bin_buf[0x84] ^= 0x01
+    if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_CORRUPT then return 324 end
+    bin_buf[0x84] ^= 0x01
 
     // Mutate header_crc32c -> MEX_ERR_CORRUPT
     bin_buf[0x1C] ^= 0x01
@@ -610,6 +637,156 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     _p = smem.copy(bin_buf, (&hdr) as *const u8, sizeof(mex.MexHeader))
     reseal_mexb(bin_buf, sz4)
     if mex.mex_validate_mexb(bin_buf, sz4, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 323 end
+
+    // CRITICAL #1: sec_vmorph.elem_stride = 0 -> MEX_ERR_INVAL
+    local c0: mex.MexVertexChunk
+    _p = smem.zero((&c0) as *u8, sizeof(mex.MexVertexChunk))
+    c0.vertex_count = 2
+    local vp2: [2]mex.MexVpos
+    _p = smem.zero((&vp2[0]) as *u8, sizeof(mex.MexVpos) * 2)
+    local vm2: [2]mex.MexMorphDelta
+    vm2[0].vertex_and_target = 0 | (0 << 16)
+    vm2[0].dxy_s16x2 = 1
+    vm2[0].dz_dn_s16x2 = 2
+    vm2[1].vertex_and_target = 1 | (0 << 16)
+    vm2[1].dxy_s16x2 = 1
+    vm2[1].dz_dn_s16x2 = 2
+
+    local mopts: mex.MexBuildOpts
+    _p = smem.zero((&mopts) as *u8, sizeof(mex.MexBuildOpts))
+    mopts.kind = mex.MEX_KIND_MESH
+    mopts.grid_exp = -14
+    mopts.flags = mex.MEX_HDR_F_MORPHED
+    mopts.vertex_count = 2
+    mopts.vchunk_count = 1
+    local msecs: [3]mex.MexBuildSection
+    msecs[0].kind = mex.MEX_SEC_VCHUNKS
+    msecs[0].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    msecs[0].data = (&c0) as *const u8
+    msecs[0].byte_len = 32
+    msecs[0].elem_count = 1
+    msecs[0].elem_stride = 32
+    msecs[1].kind = mex.MEX_SEC_VPOS
+    msecs[1].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    msecs[1].data = (&vp2[0]) as *const u8
+    msecs[1].byte_len = 16
+    msecs[1].elem_count = 2
+    msecs[1].elem_stride = 8
+    msecs[2].kind = mex.MEX_SEC_VMORPH
+    msecs[2].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    msecs[2].data = (&vm2[0]) as *const u8
+    msecs[2].byte_len = 24
+    msecs[2].elem_count = 2
+    msecs[2].elem_stride = 0 // illegal elem_stride == 0!
+    local sz_m0, rc_m0 = mex.mex_build_mexb(&mopts, &msecs[0], 3, bin_buf, 16384)
+    if rc_m0 ~= mex.MEX_OK then return 325 end
+    if mex.mex_validate_mexb(bin_buf, sz_m0, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 326 end
+
+    // HIGH #6: Unsorted VMORPH entries (v1 before v0) -> MEX_ERR_INVAL
+    msecs[2].elem_stride = 12
+    vm2[0].vertex_and_target = 1 | (0 << 16)
+    vm2[1].vertex_and_target = 0 | (0 << 16)
+    local sz_m1, rc_m1 = mex.mex_build_mexb(&mopts, &msecs[0], 3, bin_buf, 16384)
+    if rc_m1 ~= mex.MEX_OK then return 327 end
+    if mex.mex_validate_mexb(bin_buf, sz_m1, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 328 end
+
+    // CRITICAL #2: 17 overlapping chunks targeting the same vertices -> MEX_ERR_INVAL (no infinite loop!)
+    local ov_chunks: [17]mex.MexVertexChunk
+    _p = smem.zero((&ov_chunks[0]) as *u8, sizeof(mex.MexVertexChunk) * 17)
+    local oci: u32 = 0
+    while oci < 17 do
+        ov_chunks[oci].first_vertex = 0
+        ov_chunks[oci].vertex_count = 2
+        oci += 1
+    end
+    vm2[0].vertex_and_target = 0 | (0 << 16)
+    vm2[1].vertex_and_target = 1 | (0 << 16)
+    mopts.vchunk_count = 17
+    msecs[0].data = (&ov_chunks[0]) as *const u8
+    msecs[0].byte_len = 17 * 32
+    msecs[0].elem_count = 17
+    local sz_ov, rc_ov = mex.mex_build_mexb(&mopts, &msecs[0], 3, bin_buf, 16384)
+    if rc_ov ~= mex.MEX_OK then return 329 end
+    if mex.mex_validate_mexb(bin_buf, sz_ov, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 330 end
+
+    // CRITICAL #3: mex_build_mexb u64 wrap attack -> MEX_ERR_NOSPACE
+    local wrap_sec: mex.MexBuildSection
+    wrap_sec.kind = mex.MEX_SEC_REGI
+    wrap_sec.flags = 0
+    wrap_sec.data = bin_buf
+    wrap_sec.byte_len = 0xFFFFFFFFFFFFFFF0
+    wrap_sec.elem_count = 0
+    wrap_sec.elem_stride = 0
+    local _wsz, w_rc = mex.mex_build_mexb(&mopts, &wrap_sec, 1, bin_buf, 16384)
+    if w_rc ~= mex.MEX_ERR_NOSPACE then return 331 end
+
+    // HIGH #5: Omitted VCHUNKS with VPOS present -> MEX_ERR_INVAL
+    mopts.vchunk_count = 0
+    mopts.flags = 0
+    local sz_novc, rc_novc = mex.mex_build_mexb(&mopts, &msecs[1], 1, bin_buf, 16384)
+    if rc_novc ~= mex.MEX_OK then return 332 end
+    if mex.mex_validate_mexb(bin_buf, sz_novc, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 333 end
+
+    // HIGH #7: Aliased MATS sub-tables (params_off == slots_off) & OOB detail_str_off -> MEX_ERR_INVAL
+    local slot_ok: mmat.MexMaterialSlotDesc
+    _p = smem.zero((&slot_ok) as *u8, sizeof(mmat.MexMaterialSlotDesc))
+    slot_ok.cull_mode = 1
+    slot_ok.color_write_mask = 0x0F
+    slot_ok.depth_flags = 0x03
+    mmat.mex_mat_params_default(&mp)
+    local ld_bad: mmat.MexLossDisclosure
+    _p = smem.zero((&ld_bad) as *u8, sizeof(mmat.MexLossDisclosure))
+    ld_bad.material_index = 0
+    ld_bad.loss_code = 1
+    ld_bad.severity = 0
+    ld_bad.detail_str_off = 9999
+    ld_bad.detail_str_len = 10
+    local mbi: mmat.MexMatsBuildInput
+    _p = smem.zero((&mbi) as *u8, sizeof(mmat.MexMatsBuildInput))
+    mbi.material_count = 1
+    mbi.loss_disclosure_count = 1
+    mbi.slots = &slot_ok
+    mbi.params = &mp
+    mbi.losses = &ld_bad
+    local _msz0, mrc0 = mmat.mex_build_mats(&mbi, bin_buf, 4096)
+    if mrc0 ~= mex.MEX_ERR_INVAL then return 334 end
+
+    // Build valid MATS then alias params_off = slots_off -> MUST reject
+    mbi.loss_disclosure_count = 0
+    local msz1, mrc1 = mmat.mex_build_mats(&mbi, bin_buf, 4096)
+    if mrc1 ~= mex.MEX_OK then return 335 end
+    local mhdr: mmat.MexMatSectionHeader
+    _p = smem.copy((&mhdr) as *u8, bin_buf, sizeof(mmat.MexMatSectionHeader))
+    mhdr.params_off = mhdr.slots_off // illegal alias!
+    _p = smem.copy(bin_buf, (&mhdr) as *const u8, sizeof(mmat.MexMatSectionHeader))
+    if mmat.mex_validate_mats(bin_buf, msz1) ~= mex.MEX_ERR_INVAL then return 336 end
+
+    // MEDIUM #9: Subnormal mex_f32_sqrt accuracy: sqrt(2^-130) == 2^-65
+    local sub_in: f32 = mex.mex_bits_to_f32(0x00080000) // 2^19 * 2^-149 = 2^-130 (subnormal f32)
+    local sub_out: f32 = mex.mex_f32_sqrt(sub_in)
+    local exp_bits: u32 = ((127 - 65) as u32) << 23 // exact 2^-65
+    if mex.mex_f32_to_bits(sub_out) ~= exp_bits then return 337 end
+
+    // LOW #13: Overlapping mex_filter buffers -> MEX_ERR_INVAL
+    local ov_buf: [32]u8
+    local _fn0, f_rc0 = mflt.mex_filter_encode(mex.MEX_SEC_VPOS, &ov_buf[0], 16, &ov_buf[8], 16)
+    if f_rc0 ~= mex.MEX_ERR_INVAL then return 338 end
+    local _fn1, f_rc1 = mflt.mex_filter_decode(mex.MEX_SEC_VPOS, &ov_buf[0], 16, &ov_buf[0], 16)
+    if f_rc1 ~= mex.MEX_ERR_INVAL then return 339 end
+
+    // MEDIUM #11: Invalid UTF-8 (overlong 0xC0 0xAF) and NUL byte in .mex -> MEX_ERR_SYNTAX
+    local bad_utf8: [48]u8
+    _p = smem.copy(&bad_utf8[0], "mex 1\nunits m\ncoords y-up right-handed\n// ", 42)
+    bad_utf8[42] = 0xC0
+    bad_utf8[43] = 0xAF
+    bad_utf8[44] = 10
+    local _bu0, bu_rc = mtxt.mex_text_compile_to_mexb(&bad_utf8[0], 45, scratch, 262144, bin_buf, 16384)
+    if bu_rc ~= mex.MEX_ERR_SYNTAX then return 340 end
+
+    bad_utf8[42] = 0x00
+    bad_utf8[43] = 65
+    local _bu1, nul_rc = mtxt.mex_text_compile_to_mexb(&bad_utf8[0], 45, scratch, 262144, bin_buf, 16384)
+    if nul_rc ~= mex.MEX_ERR_SYNTAX then return 341 end
 
     return 0
 end

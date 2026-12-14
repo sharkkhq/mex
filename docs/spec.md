@@ -14,7 +14,7 @@
 
 ## 2. Container Envelope (`.mexb`)
 
-All binary fields are **little-endian**, naturally aligned `layout=c`, with **zero implicit padding**. Every GPU-read struct contains strictly 32-bit/64-bit/128-bit words (`u32`, `i32`, `f32`, `[N]f32`, `[N]u32`) — zero `u8`/`u16` fields.
+All binary fields are **little-endian**, naturally aligned `layout=c`, with **zero implicit padding**. Every GPU-read struct (`MexVertexChunk`, `MexMeshletDesc`, `MexMeshletCone`, `MexDynamicBound`, `MexVpos`, `MexVattr`, `MexSkin2Bone`, `MexSkin4Compact`, `MexSkin4Wide`, `MexMorphDelta`, `MexBonePoseDelta`, `MexMaterialParams`) contains strictly 32-bit/64-bit/128-bit words (`u32`, `i32`, `f32`, `[N]f32`, `[N]u32`) — zero `u8`/`u16` fields. CPU-side metadata and packed track structs (`MexHeader`, `MexRetargetEntry`, `MexTrackDesc`, `MexQuatKey48`, `MexEventHook`, `MexVisemeKey`, `MexMatSectionHeader`, `MexMaterialSlotDesc`, `MexTextureRef`, `MexTintBinding`, `MexLossDisclosure`) may use fixed-width `u8`/`u16` fields with explicit zero-padding invariants.
 
 ```text
 Offset 0x0000 (Page 0 — Isolated Header & Section Directory):
@@ -99,7 +99,9 @@ Two vertices on opposite sides of a `MexVertexChunk` boundary representing the s
 
 - Float weights are quantized to exact integer sum `S` (`255` for `MexSkin4Compact`, `65535` for `MexSkin2Bone` and `MexSkin4Wide`) using Hamilton's largest-remainder method with tie-breaking by `(remainder DESC, joint_idx ASC)`.
 - Zero-weight slots are canonicalized to `(joint_idx = 0, weight = 0)` and influences are sorted by `(weight DESC, joint_idx ASC)`.
-- `mex_validate_mexb` hashes each vertex's global integer lattice coordinate `(gx, gy, gz)` into a caller-provided open-addressed table in a single `O(V)` pass. Any non-`MEX_VFLAG_SPLIT_INTENTIONAL` seam-twin collision with differing skinning words or morph position deltas fails with `MEX_ERR_INVAL`.
+- `mex_validate_mexb` enforces that `MexVertexChunk` intervals contiguously and disjointly partition `[0..vertex_count)` and hashes each vertex's global integer lattice coordinate `(gx, gy, gz)` into a caller-provided open-addressed table in a single `O(V)` pass.
+- When `MEX_SEC_VMORPH` is present, `vertex_count` MUST be `<= 65,536` (matching the `u16` vertex index in `MexMorphDelta.vertex_and_target`), and entries MUST be sorted strictly ascending by `(vertex_idx << 16) | target_idx` with `vertex_idx < vertex_count`. Seam-twin morph delta comparison uses binary search (`O(V log M + M)` total).
+- Any non-`MEX_VFLAG_SPLIT_INTENTIONAL` seam-twin collision with differing skinning words or morph position deltas fails with `MEX_ERR_INVAL`.
 
 ---
 
@@ -113,11 +115,14 @@ Two vertices on opposite sides of a `MexVertexChunk` boundary representing the s
 5. `MexLossDisclosure[]` (`32 B`, 8-byte aligned)
 
 `mex_validate_mats` enforces:
+- Strictly monotonic, non-overlapping table intervals: `64 <= slots_off`, `slots_off + slots_bytes <= params_off`, `params_off + params_bytes <= tex_refs_off`, `tex_refs_off + tex_refs_bytes <= tints_off`, `tints_off + tints_bytes <= losses_off`, `losses_off + losses_bytes <= len`.
+- `MEX_MATS_F_HAS_LOSS_TABLE` parity with `loss_disclosure_count > 0`.
 - All floats in `MexMaterialParams` and `MexTintBinding` are finite (rejects `NaN`/`±Inf`).
 - `roughness_factor` and `clearcoat_roughness` in `[0.04, 1.0]`.
 - `metallic_factor`, `ao_strength`, `alpha_cutoff`, `clearcoat_factor`, `transmission_or_fresnel` in `[0.0, 1.0]`.
 - `ior >= 1.0`, `diffuse_scale_linear >= 0.0`, `shading_model <= 5`.
 - Every `tex_bindless_idx[i]` is either `0xFFFFFFFF` (`MEX_BINDLESS_UNBOUND`) or satisfies `(idx >> 24) <= 254` and `(idx & 0x00FFFFFF) <= 0x00FFFFFE`.
+- No duplicate `MexTextureRef.slot_index` within any material's texture reference range; valid `blend_src_factor`/`blend_dst_factor` (`<= 18`), `tint_channel_mask <= 0x0F`, NUL-terminated `name_str_off` (when non-zero), and in-bounds `detail_str_off + detail_str_len <= len`.
 - Zero unknown flag bits in every header and descriptor.
 
 ---
@@ -145,5 +150,5 @@ Two vertices on opposite sides of a `MexVertexChunk` boundary representing the s
 ## 7. Security & TOCTOU Validation Contract
 
 1. **Snapshot-Before-Validate**: `mex_validate_mexb` and `mex_validate_mats` copy headers and section directories into private memory before inspecting any field (safe against both TOCTOU races and unaligned input buffers).
-2. **Integrity**: `header_crc32c` (Castagnoli CRC32C over `[0x00..0x80)` with field zeroed) and `payload_blake3` (`BLAKE3-256` over `[payload_off..file_bytes)`) are verified before trusting payload offsets.
-3. **Strict Bounds**: All section/table arithmetic is overflow-checked against `file_bytes`, and `MREF` hints refuse `..`, leading `/`, `\`, `:`, and control characters.
+2. **Full-File Cryptographic Integrity**: `header_crc32c` (Castagnoli CRC32C over `[0x00..0x80)` with field zeroed) and `payload_blake3` (`BLAKE3-256` over **`[0x80..file_bytes)`**, covering `MexSectionDesc[]`, Page-0 padding, and all section payloads, compared in constant time via `ct_eq`) authenticate 100% of the container with zero unauthenticated bytes. All Page-0 and inter-section alignment padding bytes MUST be `0x00`.
+3. **Strict Bounds & Fixed Strides**: Every fixed-stride section kind enforces its exact normative `elem_stride` (`!= 0`), `MexHeader` counts match actual section element counts, vertex attribute/skin/morph sections require `VCHUNKS`, all arithmetic is overflow-checked against `file_bytes`, and `MREF` hints refuse `..`, leading `/`, `\`, `:`, and control characters.

@@ -18,7 +18,7 @@ region rodata, alloc, align=16
 end
 
 region bss, write, nobits, align=16
-    smoke_scratch: reserve u8[204800]
+    smoke_scratch: reserve u8[262144]
     smoke_out:     reserve u8[4096]
     smoke_flt:     reserve u8[64]
 end
@@ -34,7 +34,7 @@ _start:
             addr @a0, smoke_mex
             movi @a1, smoke_mex_len
             addr @a2, smoke_scratch
-            movi @a3, 204800
+            movi @a3, 262144
             addr @a4, smoke_out
             movi @a5, 4096
             invoke mtxt.mex_text_compile_to_mexb

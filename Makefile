@@ -17,11 +17,11 @@ $(BUILD_DIR):
 # Compile Hydro sources -> portable dual-arch Sapphire assembly (reproducible)
 hydro: $(MEX_ASM_DEPS) $(BUILD_DIR)/test_core.asm
 
-mex/mex.asm: src/mex.hydro
+mex/mex_mat.asm: src/mex_mat.hydro
 	@mkdir -p mex
 	$(HYDRO) compile -t portable --reproducible $< -o $@
 
-mex/mex_mat.asm: src/mex_mat.hydro mex/mex.asm
+mex/mex.asm: src/mex.hydro mex/mex_mat.asm
 	@mkdir -p mex
 	$(HYDRO) compile -t portable --reproducible $< -o $@
 

@@ -6,6 +6,7 @@ module_version 1, 0, 0
 import "std/mem.asm" as smem
 import "std/hash/crc32c.asm" as crc32c
 import "std/crypto/blake3.asm" as blake3
+import "mex/mex_mat.asm" as mmat
 
 // ============================================================================
 // Status / Error Codes
@@ -460,22 +461,43 @@ export function mex_f32_abs(x: f32): f32
     return mex_bits_to_f32(b)
 end
 
-// Deterministic Newton-Raphson sqrt for f32 >= 0 (zero libc)
-export function mex_f32_sqrt(x: f32): f32
-    if x <= 0.0 then
+function f64_to_bits(x: f64): u64
+    local v: f64 = x
+    local p: *const u64 = (&v as *const u8) as *const u64
+    return p.*
+end
+
+function bits_to_f64(b: u64): f64
+    local v: u64 = b
+    local p: *const f64 = (&v as *const u8) as *const f64
+    return p.*
+end
+
+function f64_sqrt(xd: f64): f64
+    if xd <= 0.0 then
         return 0.0
     end
-    local bits: u32 = mex_f32_to_bits(x)
-    // Initial guess via IEEE-754 exponent halving
-    local guess_bits: u32 = (bits >> 1) + 0x1FC00000
-    local g: f64 = mex_bits_to_f32(guess_bits) as f64
-    local xd: f64 = x as f64
+    local bits: u64 = f64_to_bits(xd)
+    if (bits & 0x7FF0000000000000) == 0x7FF0000000000000 then
+        return 0.0
+    end
+    // Every positive finite f32 (including subnormals) is strictly normal in f64
+    local guess_bits: u64 = (bits >> 1) + 0x1FF8000000000000
+    local g: f64 = bits_to_f64(guess_bits)
     local i: u32 = 0
     while i < 6 do
         g = 0.5 * (g + xd / g)
         i += 1
     end
-    return g as f32
+    return g
+end
+
+// Deterministic Newton-Raphson sqrt for finite f32 >= 0 (subnormal-safe, zero libc)
+export function mex_f32_sqrt(x: f32): f32
+    if not mex_f32_is_finite(x) or x <= 0.0 then
+        return 0.0
+    end
+    return f64_sqrt(x as f64) as f32
 end
 
 // ============================================================================
@@ -554,22 +576,23 @@ function clamp_f32(v: f32, lo: f32, hi: f32): f32
 end
 
 export function mex_pack_qtangent32(qx: f32, qy: f32, qz: f32, qw: f32, b_sign: f32): u32
-    local n2: f32 = qx * qx + qy * qy + qz * qz + qw * qw
-    local x: f32 = qx
-    local y: f32 = qy
-    local z: f32 = qz
-    local w: f32 = qw
-    if n2 > 0.0 then
-        local inv: f32 = 1.0 / mex_f32_sqrt(n2)
-        x *= inv
-        y *= inv
-        z *= inv
-        w *= inv
-    else
-        x = 0.0
-        y = 0.0
-        z = 0.0
-        w = 1.0
+    local x: f32 = 0.0
+    local y: f32 = 0.0
+    local z: f32 = 0.0
+    local w: f32 = 1.0
+    if mex_f32_is_finite(qx) and mex_f32_is_finite(qy) and mex_f32_is_finite(qz) and mex_f32_is_finite(qw) then
+        local dx: f64 = qx as f64
+        local dy: f64 = qy as f64
+        local dz: f64 = qz as f64
+        local dw: f64 = qw as f64
+        local n2: f64 = dx * dx + dy * dy + dz * dz + dw * dw
+        if n2 > 0.0 then
+            local inv: f64 = 1.0 / f64_sqrt(n2)
+            x = (dx * inv) as f32
+            y = (dy * inv) as f32
+            z = (dz * inv) as f32
+            w = (dw * inv) as f32
+        end
     end
 
     local q: [4]f32
@@ -674,9 +697,11 @@ end
 // Hamilton Largest-Remainder Skin-Weight Quantizer & Canonicalizer
 // ============================================================================
 
-// Internal helper: quantizes `n` (2 or 4) weights to exact sum `target_sum`
+// Internal helper: merges duplicate joints, quantizes `n` (2 or 4) weights to exact sum `target_sum`
 // and canonicalizes by (weight DESC, joint_idx ASC), zero-weight -> joint 0.
 function hamilton_quantize_n(joints_in: *const u16, weights_in: *const f32, n: u32, target_sum: u32, out_j: *u16, out_q: *u32): i32
+    local mj: [4]u16
+    local mw: [4]f64
     local w_sum: f64 = 0.0
     local i: u32 = 0
     while i < n do
@@ -684,7 +709,26 @@ function hamilton_quantize_n(joints_in: *const u16, weights_in: *const f32, n: u
         if not mex_f32_is_finite(wf) or wf < 0.0 then
             return MEX_ERR_INVAL
         end
+        mj[i] = joints_in[i]
+        mw[i] = wf as f64
         w_sum += wf as f64
+        i += 1
+    end
+
+    // Merge duplicate joint indices before quantization
+    i = 0
+    while i < n do
+        if mw[i] > 0.0 then
+            local k: u32 = i + 1
+            while k < n do
+                if mw[k] > 0.0 and mj[k] == mj[i] then
+                    mw[i] += mw[k]
+                    mw[k] = 0.0
+                    mj[k] = 0
+                end
+                k += 1
+            end
+        end
         i += 1
     end
 
@@ -707,8 +751,8 @@ function hamilton_quantize_n(joints_in: *const u16, weights_in: *const f32, n: u
         local scale: f64 = target_sum as f64
         i = 0
         while i < n do
-            j_arr[i] = joints_in[i]
-            local scaled: f64 = ((weights_in[i] as f64) / w_sum) * scale
+            j_arr[i] = mj[i]
+            local scaled: f64 = (mw[i] / w_sum) * scale
             local fl: u32 = scaled as u32
             if fl > target_sum then fl = target_sum end
             q_arr[i] = fl
@@ -866,8 +910,76 @@ function align16_u64(v: u64): u64
     return (v + 15) & (~(15 as u64))
 end
 
+function check_zero_range(buf: *const u8, start: u64, end_off: u64): bool
+    local i: u64 = start
+    while i < end_off do
+        if buf[i as usize] ~= 0 then
+            return false
+        end
+        i += 1
+    end
+    return true
+end
+
+// CRITICAL #1: Enforce exact elem_stride for EVERY fixed-stride section kind.
+// Rejects elem_stride == 0 on all fixed-stride sections and checks exact byte_len parity.
+function validate_section_stride(kind: u32, flags: u32, hdr_flags: u32, elem_count: u32, elem_stride: u32, byte_len: u64): bool
+    local req_stride: u32 = 0
+    local allow_trailing: bool = false
+
+    if kind == MEX_SEC_VCHUNKS then
+        req_stride = sizeof(MexVertexChunk) as u32
+    elseif kind == MEX_SEC_VPOS then
+        req_stride = sizeof(MexVpos) as u32
+    elseif kind == MEX_SEC_VATTR then
+        req_stride = sizeof(MexVattr) as u32
+    elseif kind == MEX_SEC_VSKIN then
+        if (hdr_flags & MEX_HDR_F_SKINNED) == 0 then return false end
+        local skin_bits: u32 = flags & (MEX_SEC_F_SKIN_2BONE | MEX_SEC_F_SKIN_4COMPACT | MEX_SEC_F_SKIN_4WIDE)
+        if skin_bits == MEX_SEC_F_SKIN_2BONE or skin_bits == MEX_SEC_F_SKIN_4COMPACT then
+            req_stride = 8
+        elseif skin_bits == MEX_SEC_F_SKIN_4WIDE then
+            req_stride = 16
+        else
+            return false // must declare exactly one skinning variant
+        end
+    elseif kind == MEX_SEC_VMORPH then
+        if (hdr_flags & MEX_HDR_F_MORPHED) == 0 then return false end
+        req_stride = sizeof(MexMorphDelta) as u32
+    elseif kind == MEX_SEC_MDESC then
+        req_stride = sizeof(MexMeshletDesc) as u32
+    elseif kind == MEX_SEC_MCONES then
+        req_stride = sizeof(MexMeshletCone) as u32
+    elseif kind == MEX_SEC_SKEL then
+        req_stride = sizeof(MexBone) as u32
+    elseif kind == MEX_SEC_CLIPS then
+        req_stride = sizeof(MexClipHeader) as u32
+    elseif kind == MEX_SEC_COLLIDER then
+        req_stride = sizeof(MexSdfColliderDesc) as u32
+        allow_trailing = true // optional BrickTree data after header(s)
+    elseif kind == MEX_SEC_MREF then
+        req_stride = sizeof(MexExternalRef) as u32
+        allow_trailing = true // trailing UTF-8 confined hint pool
+    end
+
+    if req_stride > 0 then
+        if elem_stride ~= req_stride then return false end
+        local min_bytes: u64 = (elem_count as u64) * (req_stride as u64)
+        if allow_trailing then
+            return byte_len >= min_bytes
+        else
+            return byte_len == min_bytes
+        end
+    end
+
+    if elem_stride > 0 then
+        return (elem_count as u64) * (elem_stride as u64) == byte_len
+    end
+    return true
+end
+
 // ============================================================================
-// Deterministic .mexb Builder
+// Deterministic .mexb Builder (CRITICAL #3 overflow-safe, HIGH #4 full auth)
 // ============================================================================
 
 export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildSection, sec_count: u32, out_buf: *u8, out_cap: usize): (usize, i32)
@@ -903,7 +1015,12 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
         end
     end
 
-    // Compute exact section offsets and validate strictly ascending kinds
+    local cap64: u64 = out_cap as u64
+    if payload_off > cap64 then
+        return 0, MEX_ERR_NOSPACE
+    end
+
+    // Compute exact section offsets with strict overflow checks on every section
     local descs: [16]MexSectionDesc
     local cur_off: u64 = payload_off
     local prev_kind: u32 = 0
@@ -918,12 +1035,18 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
         if (s.flags & (~MEX_SEC_F_KNOWN_MASK)) ~= 0 then
             return 0, MEX_ERR_INVAL
         end
-        if s.elem_stride > 0 then
+        if s.elem_stride > 0 and s.kind ~= MEX_SEC_MREF and s.kind ~= MEX_SEC_COLLIDER then
             if (s.elem_count as u64) * (s.elem_stride as u64) ~= s.byte_len then
                 return 0, MEX_ERR_INVAL
             end
         end
+        if cur_off > 0xFFFFFFFFFFFFFFF0 then
+            return 0, MEX_ERR_NOSPACE
+        end
         cur_off = align16_u64(cur_off)
+        if s.byte_len > cap64 or cur_off > (cap64 - s.byte_len) then
+            return 0, MEX_ERR_NOSPACE
+        end
         local d: MexSectionDesc
         d.kind = s.kind
         d.flags = s.flags
@@ -938,7 +1061,7 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
     end
 
     local file_bytes: u64 = cur_off
-    if file_bytes > (out_cap as u64) then
+    if file_bytes > cap64 then
         return 0, MEX_ERR_NOSPACE
     end
 
@@ -991,8 +1114,8 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
     hdr.vchunk_count = opts.vchunk_count
     hdr.reserved1 = 0
 
-    // Compute payload BLAKE3-256
-    blake3.hash(((out_buf as usize) + (payload_off as usize)) as *const u8, hdr.payload_bytes as usize, &hdr.payload_blake3[0], 32)
+    // HIGH #4: Authenticate entire container after header: [0x80 .. file_bytes)
+    blake3.hash(((out_buf as usize) + 128) as *const u8, (file_bytes - 128) as usize, &hdr.payload_blake3[0], 32)
 
     // Compute header CRC32C
     hdr.header_crc32c = mex_header_crc32c(&hdr)
@@ -1003,25 +1126,29 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
 end
 
 // ============================================================================
-// Section Lookup Helper (unaligned-safe)
+// Section Lookup Helper (unaligned-safe, LOW #13 bounds-checked)
 // ============================================================================
 
 export function mex_find_section(buf: *const u8, len: usize, kind: u32, out_sec: *MexSectionDesc): i32
     if len < 128 then return MEX_ERR_INVAL end
     local hdr: MexHeader
-    local _ = smem.copy((&hdr) as *u8, buf, sizeof(MexHeader))
-    if hdr.magic ~= MEX_MAGIC or hdr.section_count > (MEX_MAX_SECTIONS as u16) then
+    local _p: *u8 = smem.copy((&hdr) as *u8, buf, sizeof(MexHeader))
+    if hdr.magic ~= MEX_MAGIC or hdr.section_table_off ~= 128 or hdr.section_count > (MEX_MAX_SECTIONS as u16) then
         return MEX_ERR_INVAL
     end
     local table_end: usize = 128 + (hdr.section_count as usize) * sizeof(MexSectionDesc)
     if len < table_end then return MEX_ERR_INVAL end
 
+    local len64: u64 = len as u64
     local i: u32 = 0
     while i < (hdr.section_count as u32) do
         local d: MexSectionDesc
-        local _ = smem.copy((&d) as *u8, ((buf as usize) + 128 + (i as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
+        _p = smem.copy((&d) as *u8, ((buf as usize) + 128 + (i as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
         if d.kind == kind then
-            local _ = smem.copy(out_sec as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
+            if d.byte_len > len64 or d.byte_off > (len64 - d.byte_len) then
+                return MEX_ERR_INVAL
+            end
+            _p = smem.copy(out_sec as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
             return MEX_OK
         end
         i += 1
@@ -1030,7 +1157,7 @@ export function mex_find_section(buf: *const u8, len: usize, kind: u32, out_sec:
 end
 
 // ============================================================================
-// O(V) Seam-Twin Validator (Skinning & Morph Equality Proof)
+// O(V log M + M) Seam-Twin & Morph Validator (CRITICAL #2, HIGH #6, MEDIUM #12)
 // ============================================================================
 
 function hash_lattice_g(gx: i32, gy: i32, gz: i32): u32
@@ -1041,57 +1168,139 @@ function hash_lattice_g(gx: i32, gy: i32, gz: i32): u32
     return h
 end
 
-function morph_deltas_match(buf: *const u8, vmorph_off: usize, vmorph_cnt: u32, v0: u32, v1: u32): bool
-    // Compare all morph position deltas (dxy_s16x2 and low 16 bits of dz_dn_s16x2) for v0 vs v1
+function vmorph_key(d: *const MexMorphDelta): u32
+    local v: u32 = d.vertex_and_target & 0xFFFF
+    local t: u32 = d.vertex_and_target >> 16
+    return (v << 16) | t
+end
+
+// O(M) verification: VMORPH entries strictly ascending by (vertex_idx, target_idx) and vertex_idx < vcount
+function validate_vmorph_sorted(buf: *const u8, vmorph_off: usize, vmorph_cnt: u32, vcount: u32): i32
+    if vcount > 65536 then
+        return MEX_ERR_LIMIT
+    end
+    local prev_key: u32 = 0
     local i: u32 = 0
     while i < vmorph_cnt do
-        local d0: MexMorphDelta
-        local _ = smem.copy((&d0) as *u8, ((buf as usize) + vmorph_off + (i as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
-        local lv0: u32 = d0.vertex_and_target & 0xFFFF
-        if lv0 == v0 then
-            local tgt: u32 = d0.vertex_and_target >> 16
-            local found: bool = false
-            local k: u32 = 0
-            while k < vmorph_cnt do
-                local d1: MexMorphDelta
-                local _ = smem.copy((&d1) as *u8, ((buf as usize) + vmorph_off + (k as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
-                if (d1.vertex_and_target & 0xFFFF) == v1 and (d1.vertex_and_target >> 16) == tgt then
-                    if d0.dxy_s16x2 ~= d1.dxy_s16x2 or (d0.dz_dn_s16x2 & 0xFFFF) ~= (d1.dz_dn_s16x2 & 0xFFFF) then
-                        return false
-                    end
-                    found = true
-                    break
-                end
-                k += 1
-            end
-            if not found then return false end
+        local d: MexMorphDelta
+        local _p: *u8 = smem.copy((&d) as *u8, ((buf as usize) + vmorph_off + (i as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
+        local lv: u32 = d.vertex_and_target & 0xFFFF
+        if lv >= vcount then return MEX_ERR_RANGE end
+        local key: u32 = vmorph_key(&d)
+        if i > 0 and key <= prev_key then
+            return MEX_ERR_INVAL
         end
+        prev_key = key
         i += 1
     end
-    // Symmetric check: every morph delta on v1 must exist on v0
-    i = 0
-    while i < vmorph_cnt do
-        local d1: MexMorphDelta
-        local _ = smem.copy((&d1) as *u8, ((buf as usize) + vmorph_off + (i as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
-        local lv1: u32 = d1.vertex_and_target & 0xFFFF
-        if lv1 == v1 then
-            local tgt: u32 = d1.vertex_and_target >> 16
-            local found: bool = false
-            local k: u32 = 0
-            while k < vmorph_cnt do
-                local d0: MexMorphDelta
-                local _ = smem.copy((&d0) as *u8, ((buf as usize) + vmorph_off + (k as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
-                if (d0.vertex_and_target & 0xFFFF) == v0 and (d0.vertex_and_target >> 16) == tgt then
-                    found = true
-                    break
-                end
-                k += 1
-            end
-            if not found then return false end
+    return MEX_OK
+end
+
+// Binary search for first entry in sorted VMORPH with vertex_idx >= v
+function vmorph_lower_bound(buf: *const u8, vmorph_off: usize, vmorph_cnt: u32, v: u32): u32
+    local lo: u32 = 0
+    local hi: u32 = vmorph_cnt
+    while lo < hi do
+        local mid: u32 = lo + ((hi - lo) >> 1)
+        local d: MexMorphDelta
+        local _p: *u8 = smem.copy((&d) as *u8, ((buf as usize) + vmorph_off + (mid as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
+        local lv: u32 = d.vertex_and_target & 0xFFFF
+        if lv < v then
+            lo = mid + 1
+        else
+            hi = mid
         end
-        i += 1
+    end
+    return lo
+end
+
+// O(log M + k) lockstep comparison of sorted morph deltas for seam twins v0 and v1
+function morph_deltas_match(buf: *const u8, vmorph_off: usize, vmorph_cnt: u32, v0: u32, v1: u32): bool
+    local i0: u32 = vmorph_lower_bound(buf, vmorph_off, vmorph_cnt, v0)
+    local i1: u32 = vmorph_lower_bound(buf, vmorph_off, vmorph_cnt, v1)
+    while true do
+        local d0: MexMorphDelta
+        local d1: MexMorphDelta
+        local has0: bool = false
+        local has1: bool = false
+        if i0 < vmorph_cnt then
+            local _p0: *u8 = smem.copy((&d0) as *u8, ((buf as usize) + vmorph_off + (i0 as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
+            if (d0.vertex_and_target & 0xFFFF) == v0 then has0 = true end
+        end
+        if i1 < vmorph_cnt then
+            local _p1: *u8 = smem.copy((&d1) as *u8, ((buf as usize) + vmorph_off + (i1 as usize) * sizeof(MexMorphDelta)) as *const u8, sizeof(MexMorphDelta))
+            if (d1.vertex_and_target & 0xFFFF) == v1 then has1 = true end
+        end
+        if not has0 and not has1 then return true end
+        if has0 ~= has1 then return false end
+        if (d0.vertex_and_target >> 16) ~= (d1.vertex_and_target >> 16) then return false end
+        if d0.dxy_s16x2 ~= d1.dxy_s16x2 or (d0.dz_dn_s16x2 & 0xFFFF) ~= (d1.dz_dn_s16x2 & 0xFFFF) then
+            return false
+        end
+        i0 += 1
+        i1 += 1
     end
     return true
+end
+
+// Validate VSKIN weight sums (255 or 65535) and joint_idx < bone_count (when SKEL present)
+function validate_vskin_section(buf: *const u8, sec_vskin: *const MexSectionDesc, bone_count: u32): i32
+    local flags: u32 = sec_vskin.flags
+    local cnt: u32 = sec_vskin.elem_count
+    local off: usize = sec_vskin.byte_off as usize
+    local check_bones: bool = bone_count > 0
+    local i: u32 = 0
+    local _p: *u8 = 0 as *u8
+
+    if (flags & MEX_SEC_F_SKIN_4COMPACT) ~= 0 then
+        while i < cnt do
+            local sk: MexSkin4Compact
+            _p = smem.copy((&sk) as *u8, ((buf as usize) + off + (i as usize) * 8) as *const u8, 8)
+            local w0: u32 = sk.weights_u8x4 & 0xFF
+            local w1: u32 = (sk.weights_u8x4 >> 8) & 0xFF
+            local w2: u32 = (sk.weights_u8x4 >> 16) & 0xFF
+            local w3: u32 = (sk.weights_u8x4 >> 24) & 0xFF
+            if (w0 + w1 + w2 + w3) ~= 255 then return MEX_ERR_INVAL end
+            if check_bones then
+                if w0 > 0 and (sk.joints_u8x4 & 0xFF) >= bone_count then return MEX_ERR_INVAL end
+                if w1 > 0 and ((sk.joints_u8x4 >> 8) & 0xFF) >= bone_count then return MEX_ERR_INVAL end
+                if w2 > 0 and ((sk.joints_u8x4 >> 16) & 0xFF) >= bone_count then return MEX_ERR_INVAL end
+                if w3 > 0 and ((sk.joints_u8x4 >> 24) & 0xFF) >= bone_count then return MEX_ERR_INVAL end
+            end
+            i += 1
+        end
+    elseif (flags & MEX_SEC_F_SKIN_2BONE) ~= 0 then
+        while i < cnt do
+            local sk: MexSkin2Bone
+            _p = smem.copy((&sk) as *u8, ((buf as usize) + off + (i as usize) * 8) as *const u8, 8)
+            local w0: u32 = sk.weights_u16x2 & 0xFFFF
+            local w1: u32 = sk.weights_u16x2 >> 16
+            if (w0 + w1) ~= 65535 then return MEX_ERR_INVAL end
+            if check_bones then
+                if w0 > 0 and (sk.joints_u16x2 & 0xFFFF) >= bone_count then return MEX_ERR_INVAL end
+                if w1 > 0 and (sk.joints_u16x2 >> 16) >= bone_count then return MEX_ERR_INVAL end
+            end
+            i += 1
+        end
+    elseif (flags & MEX_SEC_F_SKIN_4WIDE) ~= 0 then
+        while i < cnt do
+            local sk: MexSkin4Wide
+            _p = smem.copy((&sk) as *u8, ((buf as usize) + off + (i as usize) * 16) as *const u8, 16)
+            local w0: u32 = sk.weights_01 & 0xFFFF
+            local w1: u32 = sk.weights_01 >> 16
+            local w2: u32 = sk.weights_23 & 0xFFFF
+            local w3: u32 = sk.weights_23 >> 16
+            if (w0 + w1 + w2 + w3) ~= 65535 then return MEX_ERR_INVAL end
+            if check_bones then
+                if w0 > 0 and (sk.joints_01 & 0xFFFF) >= bone_count then return MEX_ERR_INVAL end
+                if w1 > 0 and (sk.joints_01 >> 16) >= bone_count then return MEX_ERR_INVAL end
+                if w2 > 0 and (sk.joints_23 & 0xFFFF) >= bone_count then return MEX_ERR_INVAL end
+                if w3 > 0 and (sk.joints_23 >> 16) >= bone_count then return MEX_ERR_INVAL end
+            end
+            i += 1
+        end
+    end
+    return MEX_OK
 end
 
 function validate_seam_twins(ctx: *const SeamCtx, scratch: *u8, scratch_bytes: usize): i32
@@ -1102,35 +1311,49 @@ function validate_seam_twins(ctx: *const SeamCtx, scratch: *u8, scratch_bytes: u
     local sec_vmorph: *const MexSectionDesc = ctx.vmorph
 
     local vcount: u32 = sec_vpos.elem_count
-    if vcount == 0 then return MEX_OK end
-
-    // Compute power-of-two table capacity >= 2 * vcount
-    local cap: u32 = 16
-    while cap < vcount * 2 do
-        if cap >= 0x40000000 then return MEX_ERR_LIMIT end
-        cap <<= 1
+    if vcount == 0 then
+        if sec_vchunks.elem_count ~= 0 then return MEX_ERR_INVAL end
+        return MEX_OK
     end
-    local needed: usize = (cap as usize) * sizeof(MexSeamSlot)
-    if scratch == (0 as *u8) or scratch_bytes < needed then
-        return MEX_ERR_NOSPACE
+    if vcount > 0x20000000 then
+        return MEX_ERR_LIMIT
     end
 
-    // Initialize empty slots (first_vert = 0xFFFFFFFF)
-    local _p: *u8 = smem.set(scratch, 0xFF, needed)
-
-    local mask: u32 = cap - 1
     local has_skin: bool = sec_vskin.byte_len > 0
     local skin_stride: usize = sec_vskin.elem_stride as usize
     local has_morph: bool = sec_vmorph.byte_len > 0
 
+    // Compute power-of-two table capacity >= 2 * vcount in u64 (no u32 wrap!)
+    local cap64: u64 = 16
+    local target64: u64 = (vcount as u64) * 2
+    while cap64 < target64 do
+        cap64 <<= 1
+    end
+    local cap: u32 = cap64 as u32
+    local needed: u64 = cap64 * (sizeof(MexSeamSlot) as u64)
+
+    local _p: *u8 = 0 as *u8
+    if has_skin or has_morph then
+        if scratch == (0 as *u8) or (scratch_bytes as u64) < needed then
+            return MEX_ERR_NOSPACE
+        end
+        _p = smem.set(scratch, 0xFF, needed as usize)
+    end
+
+    local mask: u32 = cap - 1
+    local expected_vert: u32 = 0
     local c_idx: u32 = 0
     while c_idx < sec_vchunks.elem_count do
         local ch: MexVertexChunk
         _p = smem.copy((&ch) as *u8, ((buf as usize) + (sec_vchunks.byte_off as usize) + (c_idx as usize) * sizeof(MexVertexChunk)) as *const u8, sizeof(MexVertexChunk))
+        if ch.flags ~= 0 then return MEX_ERR_INVAL end
         if ch.vertex_count > 65536 then return MEX_ERR_INVAL end
+        // CRITICAL #2: Enforce contiguous, disjoint partition of [0 .. vcount)
+        if ch.first_vertex ~= expected_vert then return MEX_ERR_INVAL end
         if (ch.first_vertex as u64) + (ch.vertex_count as u64) > (vcount as u64) then
             return MEX_ERR_INVAL
         end
+        expected_vert += ch.vertex_count
 
         local lv: u32 = 0
         while lv < ch.vertex_count do
@@ -1156,7 +1379,8 @@ function validate_seam_twins(ctx: *const SeamCtx, scratch: *u8, scratch_bytes: u
                 local gy: i32 = gy64 as i32
                 local gz: i32 = gz64 as i32
                 local slot_idx: u32 = hash_lattice_g(gx, gy, gz) & mask
-                while true do
+                local probes: u32 = 0
+                while probes < cap do
                     local slot_ptr: *u8 = ((scratch as usize) + (slot_idx as usize) * sizeof(MexSeamSlot)) as *u8
                     local sl: MexSeamSlot
                     _p = smem.copy((&sl) as *u8, slot_ptr, sizeof(MexSeamSlot))
@@ -1169,7 +1393,6 @@ function validate_seam_twins(ctx: *const SeamCtx, scratch: *u8, scratch_bytes: u
                         break
                     end
                     if sl.gx == gx and sl.gy == gy and sl.gz == gz then
-                        // Collision: verify bitwise equality of skinning & morph deltas
                         if has_skin then
                             local p0: *const u8 = ((buf as usize) + (sec_vskin.byte_off as usize) + (sl.first_vert as usize) * skin_stride) as *const u8
                             local p1: *const u8 = ((buf as usize) + (sec_vskin.byte_off as usize) + (v_idx as usize) * skin_stride) as *const u8
@@ -1185,11 +1408,19 @@ function validate_seam_twins(ctx: *const SeamCtx, scratch: *u8, scratch_bytes: u
                         break
                     end
                     slot_idx = (slot_idx + 1) & mask
+                    probes += 1
+                end
+                if probes >= cap then
+                    return MEX_ERR_INVAL
                 end
             end
             lv += 1
         end
         c_idx += 1
+    end
+
+    if expected_vert ~= vcount then
+        return MEX_ERR_INVAL
     end
     return MEX_OK
 end
@@ -1249,11 +1480,16 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
         return MEX_ERR_INVAL
     end
 
-    // Verify payload BLAKE3-256
+    // HIGH #4 & MEDIUM #8: Authenticate [0x80 .. file_bytes) with constant-time smem.ct_eq
     local digest: [32]u8
-    blake3.hash(((buf as usize) + (hdr.payload_off as usize)) as *const u8, hdr.payload_bytes as usize, &digest[0], 32)
-    if not smem.eq(&digest[0], &hdr.payload_blake3[0], 32) then
+    blake3.hash(((buf as usize) + 128) as *const u8, (hdr.file_bytes - 128) as usize, &digest[0], 32)
+    if not smem.ct_eq(&digest[0], &hdr.payload_blake3[0], 32) then
         return MEX_ERR_CORRUPT
+    end
+
+    // HIGH #4: Verify Page-0 zero-filled padding [table_end .. payload_off)
+    if not check_zero_range(buf, table_end, hdr.payload_off) then
+        return MEX_ERR_INVAL
     end
 
     // 2. Snapshot section directory into private stack memory
@@ -1265,20 +1501,19 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
 
     local is_deformable: bool = (hdr.flags & (MEX_HDR_F_SKINNED | MEX_HDR_F_MORPHED)) ~= 0
 
-    local sec_vchunks: MexSectionDesc
-    local sec_vpos: MexSectionDesc
-    local sec_vskin: MexSectionDesc
-    local sec_vmorph: MexSectionDesc
-    local sec_mdesc: MexSectionDesc
-    local sec_skel: MexSectionDesc
-    local sec_mref: MexSectionDesc
-    _p = smem.zero((&sec_vchunks) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_vpos) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_vskin) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_vmorph) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_mdesc) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_skel) as *u8, sizeof(MexSectionDesc))
-    _p = smem.zero((&sec_mref) as *u8, sizeof(MexSectionDesc))
+    // Track present section indices (0xFF = absent) to keep stack frame small
+    local idx_vchunks: u32 = 0xFF
+    local idx_vpos:    u32 = 0xFF
+    local idx_vattr:   u32 = 0xFF
+    local idx_vskin:   u32 = 0xFF
+    local idx_vmorph:  u32 = 0xFF
+    local idx_mdesc:   u32 = 0xFF
+    local idx_mcones:  u32 = 0xFF
+    local idx_lods:    u32 = 0xFF
+    local idx_mats:    u32 = 0xFF
+    local idx_skel:    u32 = 0xFF
+    local idx_clips:   u32 = 0xFF
+    local idx_mref:    u32 = 0xFF
 
     local prev_kind: u32 = 0
     local prev_end: u64 = hdr.payload_off
@@ -1298,30 +1533,31 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
         if d.byte_len > hdr.file_bytes or d.byte_off > (hdr.file_bytes - d.byte_len) then
             return MEX_ERR_INVAL
         end
-        if d.elem_stride > 0 then
-            if (d.elem_count as u64) * (d.elem_stride as u64) ~= d.byte_len then
-                return MEX_ERR_INVAL
-            end
+        // HIGH #4: Verify inter-section alignment gap is zero-filled
+        if not check_zero_range(buf, prev_end, d.byte_off) then
+            return MEX_ERR_INVAL
+        end
+        // CRITICAL #1: Enforce exact elem_stride on all fixed-stride sections
+        if not validate_section_stride(d.kind, d.flags, hdr.flags, d.elem_count, d.elem_stride, d.byte_len) then
+            return MEX_ERR_INVAL
         end
 
         if d.kind == MEX_SEC_MCONES and is_deformable then
             return MEX_ERR_INVAL
         end
 
-        if d.kind == MEX_SEC_VCHUNKS then
-            _p = smem.copy((&sec_vchunks) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_VPOS then
-            _p = smem.copy((&sec_vpos) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_VSKIN then
-            _p = smem.copy((&sec_vskin) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_VMORPH then
-            _p = smem.copy((&sec_vmorph) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_MDESC then
-            _p = smem.copy((&sec_mdesc) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_SKEL then
-            _p = smem.copy((&sec_skel) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
-        elseif d.kind == MEX_SEC_MREF then
-            _p = smem.copy((&sec_mref) as *u8, (&d) as *const u8, sizeof(MexSectionDesc))
+        if d.kind == MEX_SEC_VCHUNKS then idx_vchunks = i
+        elseif d.kind == MEX_SEC_VPOS then idx_vpos = i
+        elseif d.kind == MEX_SEC_VATTR then idx_vattr = i
+        elseif d.kind == MEX_SEC_VSKIN then idx_vskin = i
+        elseif d.kind == MEX_SEC_VMORPH then idx_vmorph = i
+        elseif d.kind == MEX_SEC_MDESC then idx_mdesc = i
+        elseif d.kind == MEX_SEC_MCONES then idx_mcones = i
+        elseif d.kind == MEX_SEC_LODS then idx_lods = i
+        elseif d.kind == MEX_SEC_MATS then idx_mats = i
+        elseif d.kind == MEX_SEC_SKEL then idx_skel = i
+        elseif d.kind == MEX_SEC_CLIPS then idx_clips = i
+        elseif d.kind == MEX_SEC_MREF then idx_mref = i
         end
 
         prev_kind = d.kind
@@ -1329,15 +1565,85 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
         i += 1
     end
 
-    // 3. Validate meshlet descriptors (unknown flags & deformable cone prohibition)
-    if sec_mdesc.kind == MEX_SEC_MDESC then
-        if sec_mdesc.elem_stride ~= (sizeof(MexMeshletDesc) as u32) then
+    // HIGH #4: Trailing bytes after last section (if any) must be zero
+    if not check_zero_range(buf, prev_end, hdr.file_bytes) then
+        return MEX_ERR_INVAL
+    end
+
+    // HIGH #5: Validate MexHeader counts against actual section element counts
+    local cnt_vchunks: u32 = 0
+    local cnt_vpos:    u32 = 0
+    local cnt_mdesc:   u32 = 0
+    local cnt_skel:    u32 = 0
+    local cnt_clips:   u32 = 0
+    local cnt_lods:    u32 = 0
+    local cnt_mats:    u32 = 0
+    if idx_vchunks ~= 0xFF then cnt_vchunks = secs[idx_vchunks].elem_count end
+    if idx_vpos ~= 0xFF then cnt_vpos = secs[idx_vpos].elem_count end
+    if idx_mdesc ~= 0xFF then cnt_mdesc = secs[idx_mdesc].elem_count end
+    if idx_skel ~= 0xFF then cnt_skel = secs[idx_skel].elem_count end
+    if idx_clips ~= 0xFF then cnt_clips = secs[idx_clips].elem_count end
+    if idx_lods ~= 0xFF then cnt_lods = secs[idx_lods].elem_count end
+
+    if hdr.vchunk_count ~= cnt_vchunks then return MEX_ERR_INVAL end
+    if hdr.vertex_count ~= cnt_vpos then return MEX_ERR_INVAL end
+    if hdr.meshlet_count ~= cnt_mdesc then return MEX_ERR_INVAL end
+    if hdr.bone_count ~= cnt_skel then return MEX_ERR_INVAL end
+    if hdr.clip_count ~= cnt_clips then return MEX_ERR_INVAL end
+    if hdr.lod_count ~= cnt_lods then return MEX_ERR_INVAL end
+
+    // HIGH #5: Forbid VPOS/VATTR/VSKIN/VMORPH without VCHUNKS + VPOS
+    if idx_vpos ~= 0xFF or idx_vattr ~= 0xFF or idx_vskin ~= 0xFF or idx_vmorph ~= 0xFF then
+        if idx_vchunks == 0xFF or idx_vpos == 0xFF then
             return MEX_ERR_INVAL
         end
+    end
+    if idx_vattr ~= 0xFF and secs[idx_vattr].elem_count ~= cnt_vpos then
+        return MEX_ERR_INVAL
+    end
+    if idx_vskin ~= 0xFF and secs[idx_vskin].elem_count ~= cnt_vpos then
+        return MEX_ERR_INVAL
+    end
+
+    // MEDIUM #12: Validate MCONES count parity with MDESC
+    if idx_mcones ~= 0xFF then
+        if secs[idx_mcones].elem_count ~= cnt_mdesc then
+            return MEX_ERR_INVAL
+        end
+    end
+
+    // MEDIUM #12: Validate embedded MATS via mmat.mex_validate_mats + material_count parity
+    if idx_mats ~= 0xFF then
+        local d_mats: MexSectionDesc
+        _p = smem.copy((&d_mats) as *u8, ((&secs[0] as usize) + (idx_mats as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
+        local mptr: *const u8 = ((buf as usize) + (d_mats.byte_off as usize)) as *const u8
+        local mrc: i32 = mmat.mex_validate_mats(mptr, d_mats.byte_len as usize)
+        if mrc ~= MEX_OK then return mrc end
+        local mhdr: mmat.MexMatSectionHeader
+        _p = smem.copy((&mhdr) as *u8, mptr, sizeof(mmat.MexMatSectionHeader))
+        cnt_mats = mhdr.material_count
+    end
+    if hdr.material_count ~= cnt_mats then return MEX_ERR_INVAL end
+
+    // 3. Validate meshlet descriptors (flags, deformable cone prohibition, finite bounds, counts)
+    if idx_mdesc ~= 0xFF then
+        local d_md: MexSectionDesc
+        _p = smem.copy((&d_md) as *u8, ((&secs[0] as usize) + (idx_mdesc as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
         i = 0
-        while i < sec_mdesc.elem_count do
+        while i < d_md.elem_count do
             local md: MexMeshletDesc
-            _p = smem.copy((&md) as *u8, ((buf as usize) + (sec_mdesc.byte_off as usize) + (i as usize) * sizeof(MexMeshletDesc)) as *const u8, sizeof(MexMeshletDesc))
+            _p = smem.copy((&md) as *u8, ((buf as usize) + (d_md.byte_off as usize) + (i as usize) * sizeof(MexMeshletDesc)) as *const u8, sizeof(MexMeshletDesc))
+            if not mex_f32_is_finite(md.bound_center[0]) or not mex_f32_is_finite(md.bound_center[1]) or not mex_f32_is_finite(md.bound_center[2]) then
+                return MEX_ERR_INVAL
+            end
+            if not mex_f32_is_finite(md.bound_radius) or md.bound_radius < 0.0 then
+                return MEX_ERR_INVAL
+            end
+            local vc: u32 = md.counts_flags_lod & 0xFF
+            local tc: u32 = (md.counts_flags_lod >> 8) & 0xFF
+            if vc == 0 or vc > 64 or tc == 0 or tc > 124 then
+                return MEX_ERR_INVAL
+            end
             local mflags: u32 = (md.counts_flags_lod >> 16) & 0xFF
             if (mflags & (~MEX_MLT_F_KNOWN_MASK)) ~= 0 then
                 return MEX_ERR_INVAL
@@ -1350,14 +1656,13 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
     end
 
     // 4. Validate topological skeleton DAG (-1 <= parent_idx < self_idx)
-    if sec_skel.kind == MEX_SEC_SKEL then
-        if sec_skel.elem_stride ~= (sizeof(MexBone) as u32) then
-            return MEX_ERR_INVAL
-        end
+    if idx_skel ~= 0xFF then
+        local d_sk: MexSectionDesc
+        _p = smem.copy((&d_sk) as *u8, ((&secs[0] as usize) + (idx_skel as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
         i = 0
-        while i < sec_skel.elem_count do
+        while i < d_sk.elem_count do
             local b: MexBone
-            _p = smem.copy((&b) as *u8, ((buf as usize) + (sec_skel.byte_off as usize) + (i as usize) * sizeof(MexBone)) as *const u8, sizeof(MexBone))
+            _p = smem.copy((&b) as *u8, ((buf as usize) + (d_sk.byte_off as usize) + (i as usize) * sizeof(MexBone)) as *const u8, sizeof(MexBone))
             if b.parent_idx < -1 or b.parent_idx >= (i as i32) then
                 return MEX_ERR_INVAL
             end
@@ -1366,23 +1671,21 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
     end
 
     // 5. Validate MREF confined hints
-    if sec_mref.kind == MEX_SEC_MREF then
-        local ref_table_bytes: u64 = (sec_mref.elem_count as u64) * (sizeof(MexExternalRef) as u64)
-        if ref_table_bytes > sec_mref.byte_len then
-            return MEX_ERR_INVAL
-        end
+    if idx_mref ~= 0xFF then
+        local d_mr: MexSectionDesc
+        _p = smem.copy((&d_mr) as *u8, ((&secs[0] as usize) + (idx_mref as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
         i = 0
-        while i < sec_mref.elem_count do
+        while i < d_mr.elem_count do
             local r: MexExternalRef
-            _p = smem.copy((&r) as *u8, ((buf as usize) + (sec_mref.byte_off as usize) + (i as usize) * sizeof(MexExternalRef)) as *const u8, sizeof(MexExternalRef))
+            _p = smem.copy((&r) as *u8, ((buf as usize) + (d_mr.byte_off as usize) + (i as usize) * sizeof(MexExternalRef)) as *const u8, sizeof(MexExternalRef))
             if (r.flags & (~MEX_MREF_F_KNOWN_MASK)) ~= 0 then
                 return MEX_ERR_INVAL
             end
             if (r.flags & MEX_MREF_F_HAS_HINT) ~= 0 and r.hint_len > 0 then
-                if (r.hint_off as u64) + (r.hint_len as u64) > sec_mref.byte_len then
+                if (r.hint_len as u64) > d_mr.byte_len or (r.hint_off as u64) > (d_mr.byte_len - (r.hint_len as u64)) then
                     return MEX_ERR_INVAL
                 end
-                local hptr: *const u8 = ((buf as usize) + (sec_mref.byte_off as usize) + (r.hint_off as usize)) as *const u8
+                local hptr: *const u8 = ((buf as usize) + (d_mr.byte_off as usize) + (r.hint_off as usize)) as *const u8
                 if not mex_validate_confined_hint(hptr, r.hint_len as usize) then
                     return MEX_ERR_INVAL
                 end
@@ -1391,25 +1694,38 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
         end
     end
 
-    // 6. Validate VCHUNKS + VPOS lattice bounds & O(V) seam-twin skin/morph equality
-    if sec_vchunks.kind == MEX_SEC_VCHUNKS and sec_vpos.kind == MEX_SEC_VPOS then
-        if sec_vchunks.elem_stride ~= (sizeof(MexVertexChunk) as u32) or sec_vpos.elem_stride ~= (sizeof(MexVpos) as u32) then
-            return MEX_ERR_INVAL
-        end
-        if sec_vskin.kind == MEX_SEC_VSKIN then
-            if sec_vskin.elem_count ~= sec_vpos.elem_count then
-                return MEX_ERR_INVAL
-            end
-            if sec_vskin.elem_stride ~= 8 and sec_vskin.elem_stride ~= 16 then
-                return MEX_ERR_INVAL
-            end
-        end
+    // 6. Validate VSKIN weights/bones, VMORPH sorted order, and O(V log M + M) seam-twins
+    if idx_vskin ~= 0xFF then
+        local d_vs: MexSectionDesc
+        _p = smem.copy((&d_vs) as *u8, ((&secs[0] as usize) + (idx_vskin as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
+        local vsrc: i32 = validate_vskin_section(buf, &d_vs, cnt_skel)
+        if vsrc ~= MEX_OK then return vsrc end
+    end
+
+    if idx_vmorph ~= 0xFF then
+        local d_vm: MexSectionDesc
+        _p = smem.copy((&d_vm) as *u8, ((&secs[0] as usize) + (idx_vmorph as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
+        local vmrc: i32 = validate_vmorph_sorted(buf, d_vm.byte_off as usize, d_vm.elem_count, cnt_vpos)
+        if vmrc ~= MEX_OK then return vmrc end
+    end
+
+    if idx_vchunks ~= 0xFF and idx_vpos ~= 0xFF then
+        local empty_sec: MexSectionDesc
+        _p = smem.zero((&empty_sec) as *u8, sizeof(MexSectionDesc))
         local sctx: SeamCtx
         sctx.buf = buf
-        sctx.vchunks = &sec_vchunks
-        sctx.vpos = &sec_vpos
-        sctx.vskin = &sec_vskin
-        sctx.vmorph = &sec_vmorph
+        sctx.vchunks = ((&secs[0] as usize) + (idx_vchunks as usize) * sizeof(MexSectionDesc)) as *const MexSectionDesc
+        sctx.vpos = ((&secs[0] as usize) + (idx_vpos as usize) * sizeof(MexSectionDesc)) as *const MexSectionDesc
+        if idx_vskin ~= 0xFF then
+            sctx.vskin = ((&secs[0] as usize) + (idx_vskin as usize) * sizeof(MexSectionDesc)) as *const MexSectionDesc
+        else
+            sctx.vskin = &empty_sec
+        end
+        if idx_vmorph ~= 0xFF then
+            sctx.vmorph = ((&secs[0] as usize) + (idx_vmorph as usize) * sizeof(MexSectionDesc)) as *const MexSectionDesc
+        else
+            sctx.vmorph = &empty_sec
+        end
         local rc: i32 = validate_seam_twins(&sctx, scratch, scratch_bytes)
         if rc ~= MEX_OK then
             return rc

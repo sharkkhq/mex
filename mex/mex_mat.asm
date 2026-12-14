@@ -2,7 +2,9 @@
 
 module_version 1, 0, 0
 import "std/mem.asm" as smem
-import "mex/mex.asm" as mex
+MAT_OK = 0
+MAT_ERR_INVAL = -1
+MAT_ERR_NOSPACE = -6
 MEX_SEC_MATS_MAGIC = 1398030669
 MEX_SEC_MATS_VERSION = 1
 MEX_MATS_F_STANDALONE_LIB = 1
@@ -40,6 +42,7 @@ MEX_BINDLESS_UNBOUND = 4294967295
 MEX_BINDLESS_SAMP_MAX = 254
 MEX_BINDLESS_TEX_MAX = 16777214
 MEX_TINT_NONE = 4294967295
+MEX_BLEND_FACTOR_MAX = 18
 MEX_SLOT_F_HAS_LOSS_DISCLOSURE = 1
 MEX_SLOT_F_LEGACY_LIFTED = 2
 MEX_SLOT_F_PARAMETRIC_EXPORT = 4
@@ -256,6 +259,12 @@ assert MexMatsBuildInput.tex_refs == 40
 assert MexMatsBuildInput.tints == 48
 assert MexMatsBuildInput.losses == 56
 
+contract mat_f32_is_finite
+    inputs    abi.arg0
+    outputs   abi.ret0
+    clobbers  abi.volatile, flags
+    stack_net 0
+end
 contract align8_u64
     inputs    abi.arg0
     outputs   abi.ret0
@@ -282,8 +291,14 @@ contract mex_validate_material_params
     clobbers  abi.volatile, flags
     stack_net 0
 end
-contract check_table_bounds
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+contract check_monotonic_table
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile, flags
+    stack_net 0
+end
+contract has_nul_in_range
+    inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   abi.ret0
     clobbers  abi.volatile, flags
     stack_net 0
@@ -303,6 +318,47 @@ contract mex_build_mats
     stack_net 0
 end
 region text
+align 4
+mat_f32_is_finite:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0
+        frame save abi.s0, locals(l1: u64), align 16
+            if_arch aarch64
+                fmov s2, @a0:32
+            elseif_arch x86
+                movd xmm2, @a0:32
+            end
+            if_arch aarch64
+                fmov s0, s2
+            elseif_arch x86
+                movss xmm0, xmm2
+            end
+            addr_stack @t1, frame.l1
+            if_arch aarch64
+                str s0, [@t1]
+            elseif_arch x86
+                movss [@t1], xmm0
+            end
+            addr_stack @t0, frame.l1
+            r_s0 := t0
+            t0 = mem32[r_s0]
+            movi @t1, 2139095040
+            t0 &= t1
+            movi @t1, 2139095040
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            r0 := t0
+        .ret:
+        end
+        ret
+    end
+
 align 4
 align8_u64:
     do
@@ -530,7 +586,7 @@ mex_validate_material_params:
             t0 += t1
             t0 = mem32[t0]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 ~= 0 then
                 goto .L4
@@ -548,7 +604,7 @@ mex_validate_material_params:
             t0 += t1
             t0 = mem32[t0]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 ~= 0 then
                 goto .L5
@@ -593,7 +649,7 @@ mex_validate_material_params:
             .L6:
             t0 = mem32[r_s0 + 32]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L8
@@ -642,7 +698,7 @@ mex_validate_material_params:
             .L7:
             t0 = mem32[r_s0 + 36]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L10
@@ -692,7 +748,7 @@ mex_validate_material_params:
             .L9:
             t0 = mem32[r_s0 + 40]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L12
@@ -741,7 +797,7 @@ mex_validate_material_params:
             .L11:
             t0 = mem32[r_s0 + 44]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 ~= 0 then
                 goto .L13
@@ -752,7 +808,7 @@ mex_validate_material_params:
             .L13:
             t0 = mem32[r_s0 + 48]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L15
@@ -801,7 +857,7 @@ mex_validate_material_params:
             .L14:
             t0 = mem32[r_s0 + 52]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L17
@@ -850,7 +906,7 @@ mex_validate_material_params:
             .L16:
             t0 = mem32[r_s0 + 56]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L19
@@ -900,7 +956,7 @@ mex_validate_material_params:
             .L18:
             t0 = mem32[r_s0 + 60]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L21
@@ -949,7 +1005,7 @@ mex_validate_material_params:
             .L20:
             t0 = mem32[r_s0 + 64]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L23
@@ -979,14 +1035,14 @@ mex_validate_material_params:
             .L22:
             t0 = mem32[r_s0 + 68]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 == 0 then
                 goto .L25
             end
             t0 = mem32[r_s0 + 72]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 ~= 0 then
                 goto .L24
@@ -1077,67 +1133,97 @@ mex_validate_material_params:
     end
 
 align 4
-check_table_bounds:
+check_monotonic_table:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l2: u64, e0: u64), align 16
-            r_s0 := a0
-            r_s2 := a1
-            r_s2:32 := r_s2:32
-            mem64[stack + frame.l2] = a2
-            r_s3 := a3
-            r_s1 := a4
-            if r_s2 == 0 then
-            t0 := r_s0
-            t1 := r_s1
-            if t0 <=u t1 then
-                t0 = 1
-            else
-                t0 = 0
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l3: u64, l4: u64, e0: u64), align 16
+            r_s3 := a0
+            r_s0 := a1
+            r_s4 := a2
+            r_s4:32 := r_s4:32
+            mem64[stack + frame.l3] = a3
+            mem64[stack + frame.l4] = a4
+            r_s1 := a5
+            if r_s0 <u r_s3 then
+                goto .L32
             end
+            if r_s0 >u r_s1 then
+                goto .L32
+            end
+            t0 := r_s0
+            t1 = mem64[stack + frame.l4]
+            t0 &= t1
             if t0 == 0 then
                 goto .L31
             end
-            t0 := r_s0
-            t0 &= r_s3
-            t1 = 0
-            if t0 == t1 then
-                t0 = 1
-            else
-                t0 = 0
-            end
-            .L31:
-            r0 := t0
-            goto .ret
-            end
-            t0 := r_s0
-            t0 &= r_s3
-            if t0 ~= 0 then
+            .L32:
             t0 = 0
-            r0 := t0
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            r1 := t0
+            r0 = mem64[stack + frame.e0]
             goto .ret
-            end
-            t0 := r_s2
-            t1 = mem64[stack + frame.l2]
+            .L31:
+            t0 := r_s4
+            t1 = mem64[stack + frame.l3]
             t0 *= t1
-            r_s4 := t0
-            if r_s4 >u r_s1 then
-                goto .L33
+            r_s2 := t0
+            if r_s2 >u r_s1 then
+                goto .L34
             end
             t0 := r_s1
-            t0 -= r_s4
+            t0 -= r_s2
             if r_s0 <=u t0 then
-                goto .L32
+                goto .L33
             end
-            .L33:
+            .L34:
             t0 = 0
+            mem64[stack + frame.e0] = t0
+            t0 = 0
+            r1 := t0
+            r0 = mem64[stack + frame.e0]
+            goto .ret
+            .L33:
+            t0 := r_s0
+            t0 += r_s2
+            mem64[stack + frame.e0] = t0
+            t0 = 1
+            r1 := t0
+            r0 = mem64[stack + frame.e0]
+        .ret:
+        end
+        ret
+    end
+
+align 4
+has_nul_in_range:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, align 16
+            r_s1 := a0
+            r_s3 := a1
+            r_s2 := a2
+            r_s0 := r_s3
+            .L35:
+            if r_s0 >=u r_s2 then
+                goto .L36
+            end
+            t0 = mem8[r_s1 + r_s0]
+            if t0 == 0 then
+            t0 = 1
             r0 := t0
             goto .ret
-            .L32:
-            t0 = 1
+            end
+            r_s0 += 1
+            goto .L35
+            .L36:
+            t0 = 0
             r0 := t0
         .ret:
         end
@@ -1151,8 +1237,8 @@ mex_validate_mats:
         let r0 @ abi.ret0, r1 @ abi.ret1
         let t0 @ abi.t0, t1 @ abi.t1
         let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
-        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l1: u64, l2: u8[64], l4: u64, l6: u8[32], l7: u8[128], l9: u8[48], l10: u8[32], l12: u8[32], e0: u64), align 16
-            r_s2 := a0
+        frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, locals(l0: u64, l1: u64, l2: u8[64], l3: u64, l4: u64, l5: u64, l6: u64, l7: u64, l8: u64, l9: u64, l10: u64, l11: u64, l12: u64, l13: u64, l14: u64, l15: u64, l16: u64, l18: u8[48], l19: u8[32], l22: u8[48], l23: u64, l25: u8[128], l26: u64, l27: u8[32], l29: u8[32], e0: u64, e1: u64), align 16
+            mem64[stack + frame.l0] = a0
             mem64[stack + frame.l1] = a1
             t0 = mem64[stack + frame.l1]
             if t0 <u 64 then
@@ -1162,11 +1248,11 @@ mex_validate_mats:
             end
             addr_stack @t0, frame.l2
             a0 := t0
-            a1 := r_s2
+            a1 = mem64[stack + frame.l0]
             a2 = 64
             invoke smem.copy
             t0 := r0
-            r_s3 := t0
+            mem64[stack + frame.l3] = t0
             addr_stack @t0, frame.l2
             t0 = mem32[t0]
             movi @t1, 1398030669
@@ -1196,77 +1282,53 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             end
-            t0 = mem64[stack + frame.l1]
+            addr_stack @t0, frame.l2
+            t0 = mem16[t0 + 6]
+            t1 = 2
+            t0 &= t1
+            t1 = 0
+            if t0 ~= t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
             mem64[stack + frame.l4] = t0
+            t0 = mem64[stack + frame.l4]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 20]
+            t1 = 0
+            if t0 >u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 ~= t1 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            t0 = mem64[stack + frame.l1]
+            mem64[stack + frame.l5] = t0
+            t0 = 64
+            mem64[stack + frame.l6] = t0
+            a0 = mem64[stack + frame.l6]
             addr_stack @t0, frame.l2
             t0 = mem64[t0 + 24]
-            a0 := t0
+            a1 := t0
             addr_stack @t0, frame.l2
             t0 = mem32[t0 + 8]
-            a1 := t0
+            a2 := t0
             t0 = 32
-            a2 := t0
-            a3 = 7
-            a4 = mem64[stack + frame.l4]
-            invoke check_table_bounds
-            t0 := r0
-            if t0 ~= 0 then
-                goto .L34
-            end
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            .L34:
-            addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 32]
-            a0 := t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 8]
-            a1 := t0
-            t0 = 128
-            a2 := t0
-            a3 = 15
-            a4 = mem64[stack + frame.l4]
-            invoke check_table_bounds
-            t0 := r0
-            if t0 ~= 0 then
-                goto .L35
-            end
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            .L35:
-            addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 40]
-            a0 := t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 12]
-            a1 := t0
-            t0 = 48
-            a2 := t0
-            a3 = 7
-            a4 = mem64[stack + frame.l4]
-            invoke check_table_bounds
-            t0 := r0
-            if t0 ~= 0 then
-                goto .L36
-            end
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            .L36:
-            addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 48]
-            a0 := t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 16]
-            a1 := t0
-            t0 = 32
-            a2 := t0
-            a3 = 7
-            a4 = mem64[stack + frame.l4]
-            invoke check_table_bounds
-            t0 := r0
+            a3 := t0
+            a4 = 7
+            a5 = mem64[stack + frame.l5]
+            invoke check_monotonic_table
+            mem64[stack + frame.l7] = r0
+            mem64[stack + frame.l8] = r1
+            t0 = mem64[stack + frame.l8]
             if t0 ~= 0 then
                 goto .L37
             end
@@ -1274,18 +1336,21 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             .L37:
+            a0 = mem64[stack + frame.l7]
             addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 56]
-            a0 := t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 20]
+            t0 = mem64[t0 + 32]
             a1 := t0
-            t0 = 32
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 8]
             a2 := t0
-            a3 = 7
-            a4 = mem64[stack + frame.l4]
-            invoke check_table_bounds
-            t0 := r0
+            t0 = 128
+            a3 := t0
+            a4 = 15
+            a5 = mem64[stack + frame.l5]
+            invoke check_monotonic_table
+            mem64[stack + frame.l9] = r0
+            mem64[stack + frame.l10] = r1
+            t0 = mem64[stack + frame.l10]
             if t0 ~= 0 then
                 goto .L38
             end
@@ -1293,168 +1358,82 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             .L38:
-            r_s0 = 0
-            .L39:
+            a0 = mem64[stack + frame.l9]
             addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 8]
-            if r_s0 >=u t0 then
+            t0 = mem64[t0 + 40]
+            a1 := t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 12]
+            a2 := t0
+            t0 = 48
+            a3 := t0
+            a4 = 7
+            a5 = mem64[stack + frame.l5]
+            invoke check_monotonic_table
+            mem64[stack + frame.l11] = r0
+            mem64[stack + frame.l12] = r1
+            t0 = mem64[stack + frame.l12]
+            if t0 ~= 0 then
+                goto .L39
+            end
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L39:
+            a0 = mem64[stack + frame.l11]
+            addr_stack @t0, frame.l2
+            t0 = mem64[t0 + 48]
+            a1 := t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 16]
+            a2 := t0
+            t0 = 32
+            a3 := t0
+            a4 = 7
+            a5 = mem64[stack + frame.l5]
+            invoke check_monotonic_table
+            mem64[stack + frame.l13] = r0
+            mem64[stack + frame.l14] = r1
+            t0 = mem64[stack + frame.l14]
+            if t0 ~= 0 then
                 goto .L40
             end
-            addr_stack @t0, frame.l6
-            a0 := t0
-            t0 := r_s2
-            mem64[stack + frame.e0] = t0
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L40:
+            a0 = mem64[stack + frame.l13]
             addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 24]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 <<= 5
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
+            t0 = mem64[t0 + 56]
             a1 := t0
-            a2 = 32
-            invoke smem.copy
-            t0 := r0
-            r_s3 := t0
-            addr_stack @t0, frame.l6
-            t0 = mem32[t0 + 28]
-            mem64[stack + frame.e0] = t0
-            t0 = 15
-            t0 = ~t0
-            t0:32 := t0:32
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 &= t1
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 20]
+            a2 := t0
+            t0 = 32
+            a3 := t0
+            a4 = 7
+            a5 = mem64[stack + frame.l5]
+            invoke check_monotonic_table
+            mem64[stack + frame.l15] = r0
+            mem64[stack + frame.l16] = r1
+            t0 = mem64[stack + frame.l16]
             if t0 ~= 0 then
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem32[t0 + 8]
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 8]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 >=u t1 then
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem16[t0 + 16]
-            if t0 >u 8 then
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem32[t0 + 12]
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l6
-            t0 = mem16[t0 + 16]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 12]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            if t0 >u t1 then
-            movi @t0, 18446744073709551615
-            r0 := t0
-            goto .ret
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem8[t0 + 20]
-            if t0 >u 4 then
-                goto .L42
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem8[t0 + 21]
-            if t0 >u 2 then
-                goto .L42
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem8[t0 + 22]
-            if t0 >u 15 then
-                goto .L42
-            end
-            addr_stack @t0, frame.l6
-            t0 = mem8[t0 + 23]
-            if t0 <=u 7 then
                 goto .L41
             end
-            .L42:
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             .L41:
-            r_s0 += 1
-            r_s0:32 := r_s0:32
-            goto .L39
-            .L40:
             r_s0 = 0
-            .L43:
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 8]
-            if r_s0 >=u t0 then
-                goto .L44
-            end
-            addr_stack @t0, frame.l7
-            a0 := t0
-            t0 := r_s2
-            mem64[stack + frame.e0] = t0
-            addr_stack @t0, frame.l2
-            t0 = mem64[t0 + 32]
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            mem64[stack + frame.e0] = t0
-            t0 := r_s0
-            t0 <<= 7
-            t1 := t0
-            t0 = mem64[stack + frame.e0]
-            t0 += t1
-            a1 := t0
-            a2 = 128
-            invoke smem.copy
-            t0 := r0
-            r_s3 := t0
-            addr_stack @t0, frame.l7
-            a0 := t0
-            addr_stack @t0, frame.l2
-            t0 = mem32[t0 + 16]
-            a1 := t0
-            invoke mex_validate_material_params
-            t0 := r0
-            t0 = sext32(t0)
-            r_s4 := t0
-            if r_s4 ~= 0 then
-            t0 := r_s4
-            r0 := t0
-            goto .ret
-            end
-            r_s0 += 1
-            r_s0:32 := r_s0:32
-            goto .L43
-            .L44:
-            r_s0 = 0
-            .L45:
+            .L42:
             addr_stack @t0, frame.l2
             t0 = mem32[t0 + 12]
             if r_s0 >=u t0 then
-                goto .L46
+                goto .L43
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             a0 := t0
-            t0 := r_s2
+            t0 = mem64[stack + frame.l0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l2
             t0 = mem64[t0 + 40]
@@ -1472,8 +1451,8 @@ mex_validate_mats:
             a2 = 48
             invoke smem.copy
             t0 := r0
-            r_s3 := t0
-            addr_stack @t0, frame.l9
+            mem64[stack + frame.l3] = t0
+            addr_stack @t0, frame.l18
             t0 = mem16[t0 + 42]
             mem64[stack + frame.e0] = t0
             t0 = 7
@@ -1487,43 +1466,43 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             t0 = mem8[t0 + 36]
             if t0 >u 7 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             t0 = mem8[t0 + 37]
             if t0 >u 1 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             t0 = mem8[t0 + 38]
             if t0 <u 1 then
-                goto .L48
+                goto .L45
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             t0 = mem8[t0 + 38]
             if t0 <=u 4 then
-                goto .L47
+                goto .L44
             end
-            .L48:
+            .L45:
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
-            .L47:
-            addr_stack @t0, frame.l9
+            .L44:
+            addr_stack @t0, frame.l18
             t0 = mem8[t0 + 39]
             if t0 >u 3 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l9
+            addr_stack @t0, frame.l18
             t0 = mem32[t0 + 44]
             if t0 >u 6 then
             movi @t0, 18446744073709551615
@@ -1532,18 +1511,289 @@ mex_validate_mats:
             end
             r_s0 += 1
             r_s0:32 := r_s0:32
-            goto .L45
-            .L46:
+            goto .L42
+            .L43:
             r_s0 = 0
+            .L46:
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 8]
+            if r_s0 >=u t0 then
+                goto .L47
+            end
+            addr_stack @t0, frame.l19
+            a0 := t0
+            t0 = mem64[stack + frame.l0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem64[t0 + 24]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 <<= 5
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            a1 := t0
+            a2 = 32
+            invoke smem.copy
+            t0 := r0
+            mem64[stack + frame.l3] = t0
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 28]
+            mem64[stack + frame.e0] = t0
+            t0 = 15
+            t0 = ~t0
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 &= t1
+            if t0 ~= 0 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 8]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 8]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >=u t1 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem16[t0 + 16]
+            if t0 >u 8 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 12]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l19
+            t0 = mem16[t0 + 16]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 12]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 >u t1 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 18]
+            if t0 >u 18 then
+                goto .L49
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 19]
+            if t0 <=u 18 then
+                goto .L48
+            end
             .L49:
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L48:
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 20]
+            if t0 >u 4 then
+                goto .L51
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 21]
+            if t0 >u 2 then
+                goto .L51
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 22]
+            if t0 >u 15 then
+                goto .L51
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem8[t0 + 23]
+            if t0 <=u 7 then
+                goto .L50
+            end
+            .L51:
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L50:
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 24]
+            if t0 ~= 0 then
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 24]
+            t1 = mem64[stack + frame.l5]
+            if t0 >=u t1 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            a0 = mem64[stack + frame.l0]
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 24]
+            a1 := t0
+            a2 = mem64[stack + frame.l1]
+            invoke has_nul_in_range
+            t0 := r0
+            if t0 ~= 0 then
+                goto .L52
+            end
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L52:
+            end
+            r_s3 = 0
+            r_s1 = 0
+            .L53:
+            addr_stack @t0, frame.l19
+            t0 = mem16[t0 + 16]
+            t0:32 := t0:32
+            if r_s1 >=u t0 then
+                goto .L54
+            end
+            addr_stack @t0, frame.l19
+            t0 = mem32[t0 + 12]
+            t0 += r_s1
+            t0:32 := t0:32
+            mem64[stack + frame.l23] = t0
+            addr_stack @t0, frame.l22
+            a0 := t0
+            t0 = mem64[stack + frame.l0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem64[t0 + 40]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l23]
+            t1 = 48
+            t0 *= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            a1 := t0
+            a2 = 48
+            invoke smem.copy
+            t0 := r0
+            mem64[stack + frame.l3] = t0
+            t0 = 1
+            t0:32 := t0:32
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l22
+            t0 = mem8[t0 + 36]
+            t0:32 := t0:32
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t1 &= 31
+            if t1 >=u 16 then
+                t0 <<= 16
+                t1 -= 16
+            end
+            if t1 >=u 8 then
+                t0 <<= 8
+                t1 -= 8
+            end
+            if t1 >=u 4 then
+                t0 <<= 4
+                t1 -= 4
+            end
+            if t1 >=u 2 then
+                t0 <<= 2
+                t1 -= 2
+            end
+            if t1 >=u 1 then
+                t0 <<= 1
+            end
+            t0:32 := t0:32
+            r_s4 := t0
+            t0 := r_s3
+            t0 &= r_s4
+            if t0 ~= 0 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            r_s3 |= r_s4
+            r_s1 += 1
+            r_s1:32 := r_s1:32
+            goto .L53
+            .L54:
+            r_s0 += 1
+            r_s0:32 := r_s0:32
+            goto .L46
+            .L47:
+            r_s0 = 0
+            .L55:
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 8]
+            if r_s0 >=u t0 then
+                goto .L56
+            end
+            addr_stack @t0, frame.l25
+            a0 := t0
+            t0 = mem64[stack + frame.l0]
+            mem64[stack + frame.e0] = t0
+            addr_stack @t0, frame.l2
+            t0 = mem64[t0 + 32]
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            mem64[stack + frame.e0] = t0
+            t0 := r_s0
+            t0 <<= 7
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            t0 += t1
+            a1 := t0
+            a2 = 128
+            invoke smem.copy
+            t0 := r0
+            mem64[stack + frame.l3] = t0
+            addr_stack @t0, frame.l25
+            a0 := t0
+            addr_stack @t0, frame.l2
+            t0 = mem32[t0 + 16]
+            a1 := t0
+            invoke mex_validate_material_params
+            t0 := r0
+            t0 = sext32(t0)
+            mem64[stack + frame.l26] = t0
+            t0 = mem64[stack + frame.l26]
+            if t0 ~= 0 then
+            t0 = mem64[stack + frame.l26]
+            r0 := t0
+            goto .ret
+            end
+            r_s0 += 1
+            r_s0:32 := r_s0:32
+            goto .L55
+            .L56:
+            r_s0 = 0
+            .L57:
             addr_stack @t0, frame.l2
             t0 = mem32[t0 + 16]
             if r_s0 >=u t0 then
-                goto .L50
+                goto .L58
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             a0 := t0
-            t0 := r_s2
+            t0 = mem64[stack + frame.l0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l2
             t0 = mem64[t0 + 48]
@@ -1560,66 +1810,73 @@ mex_validate_mats:
             a2 = 32
             invoke smem.copy
             t0 := r0
-            r_s3 := t0
-            r_s1 = 0
-            .L51:
-            if r_s1 >=u 4 then
-                goto .L52
+            mem64[stack + frame.l3] = t0
+            r_s2 = 0
+            .L59:
+            if r_s2 >=u 4 then
+                goto .L60
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             mem64[stack + frame.e0] = t0
-            t0 := r_s1
+            t0 := r_s2
             t0 <<= 2
             t1 = mem64[stack + frame.e0]
             t0 += t1
             t0 = mem32[t0]
             a0 := t0
-            invoke mex.mex_f32_is_finite
+            invoke mat_f32_is_finite
             t0 := r0
             if t0 ~= 0 then
-                goto .L53
+                goto .L61
             end
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
-            .L53:
-            r_s1 += 1
-            r_s1:32 := r_s1:32
-            goto .L51
-            .L52:
-            addr_stack @t0, frame.l10
+            .L61:
+            r_s2 += 1
+            r_s2:32 := r_s2:32
+            goto .L59
+            .L60:
+            addr_stack @t0, frame.l27
+            t0 = mem8[t0 + 16]
+            if t0 >u 15 then
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            end
+            addr_stack @t0, frame.l27
             t0 = mem8[t0 + 17]
             if t0 >u 8 then
-                goto .L55
+                goto .L63
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             t0 = mem8[t0 + 18]
             if t0 >u 8 then
-                goto .L55
+                goto .L63
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             t0 = mem8[t0 + 19]
             if t0 >u 8 then
-                goto .L55
+                goto .L63
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             t0 = mem8[t0 + 20]
             if t0 <=u 8 then
-                goto .L54
+                goto .L62
             end
-            .L55:
+            .L63:
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
-            .L54:
-            addr_stack @t0, frame.l10
+            .L62:
+            addr_stack @t0, frame.l27
             t0 = mem8[t0 + 21]
             if t0 >u 2 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             t0 = mem16[t0 + 22]
             mem64[stack + frame.e0] = t0
             t0 = 3
@@ -1633,7 +1890,7 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l10
+            addr_stack @t0, frame.l27
             t0 = mem32[t0 + 28]
             if t0 ~= 0 then
             movi @t0, 18446744073709551615
@@ -1642,18 +1899,18 @@ mex_validate_mats:
             end
             r_s0 += 1
             r_s0:32 := r_s0:32
-            goto .L49
-            .L50:
+            goto .L57
+            .L58:
             r_s0 = 0
-            .L56:
+            .L64:
             addr_stack @t0, frame.l2
             t0 = mem32[t0 + 20]
             if r_s0 >=u t0 then
-                goto .L57
+                goto .L65
             end
-            addr_stack @t0, frame.l12
+            addr_stack @t0, frame.l29
             a0 := t0
-            t0 := r_s2
+            t0 = mem64[stack + frame.l0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l2
             t0 = mem64[t0 + 56]
@@ -1670,8 +1927,8 @@ mex_validate_mats:
             a2 = 32
             invoke smem.copy
             t0 := r0
-            r_s3 := t0
-            addr_stack @t0, frame.l12
+            mem64[stack + frame.l3] = t0
+            addr_stack @t0, frame.l29
             t0 = mem32[t0]
             mem64[stack + frame.e0] = t0
             addr_stack @t0, frame.l2
@@ -1683,32 +1940,62 @@ mex_validate_mats:
             r0 := t0
             goto .ret
             end
-            addr_stack @t0, frame.l12
+            addr_stack @t0, frame.l29
             t0 = mem16[t0 + 4]
             if t0 == 0 then
-                goto .L59
+                goto .L67
             end
-            addr_stack @t0, frame.l12
+            addr_stack @t0, frame.l29
             t0 = mem16[t0 + 4]
             if t0 <=u 7 then
-                goto .L58
+                goto .L66
             end
-            .L59:
+            .L67:
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
-            .L58:
-            addr_stack @t0, frame.l12
+            .L66:
+            addr_stack @t0, frame.l29
             t0 = mem16[t0 + 6]
             if t0 >u 2 then
             movi @t0, 18446744073709551615
             r0 := t0
             goto .ret
             end
+            addr_stack @t0, frame.l29
+            t0 = mem32[t0 + 20]
+            if t0 >u 0 then
+            addr_stack @t0, frame.l29
+            t0 = mem32[t0 + 20]
+            t1 = mem64[stack + frame.l5]
+            if t0 >u t1 then
+                goto .L69
+            end
+            addr_stack @t0, frame.l29
+            t0 = mem32[t0 + 16]
+            mem64[stack + frame.e0] = t0
+            t0 = mem64[stack + frame.l5]
+            mem64[stack + frame.e1] = t0
+            addr_stack @t0, frame.l29
+            t0 = mem32[t0 + 20]
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 -= t1
+            t1 := t0
+            t0 = mem64[stack + frame.e0]
+            if t0 <=u t1 then
+                goto .L68
+            end
+            .L69:
+            movi @t0, 18446744073709551615
+            r0 := t0
+            goto .ret
+            .L68:
+            end
             r_s0 += 1
             r_s0:32 := r_s0:32
-            goto .L56
-            .L57:
+            goto .L64
+            .L65:
             t0 = 0
             r0 := t0
         .ret:
@@ -1880,6 +2167,13 @@ mex_build_mats:
             t0 += 6
             mem64[stack + frame.e0] = t0
             t0 = mem16[r_s0]
+            mem64[stack + frame.e1] = t0
+            t0 = 2
+            t0 = ~t0
+            t0 = zext16(t0)
+            t1 := t0
+            t0 = mem64[stack + frame.e1]
+            t0 &= t1
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
             t0 = mem32[r_s0 + 16]
@@ -2072,9 +2366,6 @@ end
 
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=5abb370a78a4aa33746612c852d2134ac341ed4f0044608e4f542262660ee4b0 target=portable
-// @hydro-input kind=asm path=mex/mex.asm ver=1.0.0 blake3=b15b26e6dd75efd741f5de37ab81d225c5e569e859bc4da1edbb3904d857a12a
-// @hydro-input kind=hydro path=mex_mat.hydro ver=1.0.0 blake3=74fb8e88e55dd30c60e9b4ebf0b93946368d0f62c0f957e514cb01ee278ba215
-// @hydro-input kind=asm path=std/crypto/blake3.asm ver=1.0.0 blake3=2754ee386c81f40456c72aa3aa016f14e74f662803c29ea4f205c6366d6c0f4e
-// @hydro-input kind=asm path=std/hash/crc32c.asm ver=1.0.0 blake3=bfc8a3740f7f317def37ab7d8f4777a8d148d827b01d76897543fe509ce4342e
+// @hydro-input kind=hydro path=mex_mat.hydro ver=1.0.0 blake3=9b517b7b9221b13bd8501e00ee84b76b53516892f3bef3562ecab8c8103766ab
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
 // @hydro-provenance-end

@@ -51,6 +51,12 @@ contract mtris_u8_decode
     clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
     stack_net 0
 end
+contract ranges_overlap
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5, abi.ret0, abi.ret1, abi.t0, abi.t1, flags
+    stack_net 0
+end
 // hydro: function mex_filter_encode(stream_kind: u32, src: *const u8, len: usize, dst: *u8, dst_cap: usize): (usize, i32)
 contract mex_filter_encode
     inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
@@ -679,6 +685,52 @@ mtris_u8_decode:
     end
 
 align 4
+ranges_overlap:
+    do
+        let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+        let r0 @ abi.ret0, r1 @ abi.ret1
+        let t0 @ abi.t0, t1 @ abi.t1
+        let r_s0 @ abi.s0, r_s1 @ abi.s1, r_s2 @ abi.s2, r_s3 @ abi.s3, r_s4 @ abi.s4
+        frame save abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+            r_s3 := a0
+            r_s4 := a1
+            r_s2 := a2
+            t0 := r_s3
+            r_s0 := t0
+            t0 := r_s4
+            r_s1 := t0
+            if r_s0 == r_s1 then
+            t0 = 1
+            r0 := t0
+            goto .ret
+            end
+            if r_s0 <u r_s1 then
+            t0 := r_s1
+            t0 -= r_s0
+            t1 := r_s2
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            r0 := t0
+            else
+            t0 := r_s0
+            t0 -= r_s1
+            t1 := r_s2
+            if t0 <u t1 then
+                t0 = 1
+            else
+                t0 = 0
+            end
+            r0 := t0
+            end
+        .ret:
+        end
+        ret
+    end
+
+align 4
 mex_filter_encode:
     do
         let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
@@ -704,6 +756,19 @@ mex_filter_encode:
             t0 = 0
             mem64[stack + frame.e0] = t0
             t0 = 0
+            r1 := t0
+            r0 = mem64[stack + frame.e0]
+            goto .ret
+            end
+            a0 := r_s1
+            a1 := r_s2
+            a2 := r_s0
+            invoke ranges_overlap
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 0
+            mem64[stack + frame.e0] = t0
+            movi @t0, 18446744073709551615
             r1 := t0
             r0 = mem64[stack + frame.e0]
             goto .ret
@@ -872,6 +937,19 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
+            a0 := r_s1
+            a1 := r_s2
+            a2 := r_s0
+            invoke ranges_overlap
+            t0 := r0
+            if t0 ~= 0 then
+            t0 = 0
+            mem64[stack + frame.e0] = t0
+            movi @t0, 18446744073709551615
+            r1 := t0
+            r0 = mem64[stack + frame.e0]
+            goto .ret
+            end
             if r_s3 ~= 2 then
                 goto .L30
             end
@@ -1010,8 +1088,9 @@ end
 
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=5abb370a78a4aa33746612c852d2134ac341ed4f0044608e4f542262660ee4b0 target=portable
-// @hydro-input kind=asm path=mex/mex.asm ver=1.0.0 blake3=b15b26e6dd75efd741f5de37ab81d225c5e569e859bc4da1edbb3904d857a12a
-// @hydro-input kind=hydro path=mex_filter.hydro ver=1.0.0 blake3=3b1b445de3e0890bcbcf06a42c001a7a8cbf334d00a36f5b7a9fe2494c882c35
+// @hydro-input kind=asm path=mex/mex.asm ver=1.0.0 blake3=b8f30709fe5fe4a08330b6752d4155927593c981d3a7f29dfe4a995adb6855e5
+// @hydro-input kind=asm path=mex/mex_mat.asm ver=1.0.0 blake3=e96ad0a2d4c1af57a0026929ed537eba607e16302b957501b9db4a162bafea20
+// @hydro-input kind=hydro path=mex_filter.hydro ver=1.0.0 blake3=b9c8487f549b7852b8f836c14c3eb08c73331820bcacb9cd58a55f1b170d3803
 // @hydro-input kind=asm path=std/crypto/blake3.asm ver=1.0.0 blake3=2754ee386c81f40456c72aa3aa016f14e74f662803c29ea4f205c6366d6c0f4e
 // @hydro-input kind=asm path=std/hash/crc32c.asm ver=1.0.0 blake3=bfc8a3740f7f317def37ab7d8f4777a8d148d827b01d76897543fe509ce4342e
 // @hydro-input kind=asm path=std/mem.asm ver=1.0.0 blake3=fd1f6813a4ebc53f61a3d3b344443c6f9a4699fafd712cd1757ffbb641b735e3
