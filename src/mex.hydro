@@ -63,12 +63,13 @@ export const MEX_SEC_MAX_KIND: u32 = 0x0012
 export const MEX_MAX_SECTIONS: u32 = 16
 
 // MexSectionDesc.flags
-export const MEX_SEC_F_GPU_UPLOAD:    u32 = 1 << 0
-export const MEX_SEC_F_UNMAPPED_SRC:  u32 = 1 << 1
-export const MEX_SEC_F_SKIN_2BONE:    u32 = 1 << 2
-export const MEX_SEC_F_SKIN_4COMPACT: u32 = 1 << 3
-export const MEX_SEC_F_SKIN_4WIDE:    u32 = 1 << 4
-export const MEX_SEC_F_KNOWN_MASK:    u32 = 0x0000001F
+export const MEX_SEC_F_GPU_UPLOAD:          u32 = 1 << 0
+export const MEX_SEC_F_UNMAPPED_SRC:        u32 = 1 << 1
+export const MEX_SEC_F_SKIN_2BONE:          u32 = 1 << 2
+export const MEX_SEC_F_SKIN_4COMPACT:       u32 = 1 << 3
+export const MEX_SEC_F_SKIN_4WIDE:          u32 = 1 << 4
+export const MEX_SEC_F_SKEL_HAS_IBMS_NAMES: u32 = 1 << 5
+export const MEX_SEC_F_KNOWN_MASK:          u32 = 0x0000003F
 
 // Meshlet flags (bits [23:16] of MexMeshletDesc.counts_flags_lod)
 export const MEX_MLT_F_CROSS_CHUNK_U32:   u32 = 1 << 0
@@ -399,6 +400,16 @@ export struct MexBuildOpts
     pad1:                       u32
 end
 const assert(sizeof(MexBuildOpts) == 48)
+
+export struct MexSkelExtInput
+    bones:       *const MexBone
+    ibms_f32:    *const f32
+    names_flat:  *const u8
+    name_stride: usize
+    bone_count:  u32
+    pad0:        u32
+end
+const assert(sizeof(MexSkelExtInput) == 40)
 
 export struct MexDecodedPos
     x:   f32
@@ -875,6 +886,229 @@ export function mex_quantize_skin2_bone(joints: *const u16, weights: *const f32,
 end
 
 // ============================================================================
+// Extended SKEL Helpers: FNV-1a Bone Name Hash, IBMs & UTF-8 Bone Name Pool
+// ============================================================================
+
+function is_valid_utf8(ptr: *const u8, len: usize): bool
+    local i: usize = 0
+    while i < len do
+        local c0: u8 = ptr[i]
+        if c0 == 0 then
+            return false
+        elseif c0 < 0x80 then
+            i += 1
+        elseif c0 >= 0xC2 and c0 <= 0xDF then
+            if (i + 1) >= len then return false end
+            local c1: u8 = ptr[i + 1]
+            if (c1 & 0xC0) ~= 0x80 then return false end
+            i += 2
+        elseif c0 >= 0xE0 and c0 <= 0xEF then
+            if (i + 2) >= len then return false end
+            local c1: u8 = ptr[i + 1]
+            local c2: u8 = ptr[i + 2]
+            if (c1 & 0xC0) ~= 0x80 or (c2 & 0xC0) ~= 0x80 then return false end
+            if c0 == 0xE0 and c1 < 0xA0 then return false end // overlong
+            if c0 == 0xED and c1 >= 0xA0 then return false end // UTF-16 surrogate
+            i += 3
+        elseif c0 >= 0xF0 and c0 <= 0xF4 then
+            if (i + 3) >= len then return false end
+            local c1: u8 = ptr[i + 1]
+            local c2: u8 = ptr[i + 2]
+            local c3: u8 = ptr[i + 3]
+            if (c1 & 0xC0) ~= 0x80 or (c2 & 0xC0) ~= 0x80 or (c3 & 0xC0) ~= 0x80 then return false end
+            if c0 == 0xF0 and c1 < 0x90 then return false end // overlong
+            if c0 == 0xF4 and c1 >= 0x90 then return false end // > U+10FFFF
+            i += 4
+        else
+            return false
+        end
+    end
+    return true
+end
+
+export function mex_bone_name_hash(name_ptr: *const u8, name_len: usize): u32
+    local h: u32 = 0x811C9DC5
+    local i: usize = 0
+    while i < name_len do
+        h ^= name_ptr[i] as u32
+        h *= 0x01000193
+        i += 1
+    end
+    return h
+end
+
+export function mex_skel_build_extended(inp: *const MexSkelExtInput, dst: *u8, dst_cap: usize): (usize, i32)
+    if inp == (0 as *const MexSkelExtInput) then
+        return 0, MEX_ERR_INVAL
+    end
+    local bone_count: u32 = inp.bone_count
+    if bone_count == 0 then
+        return 0, MEX_OK
+    end
+    local bones: *const MexBone = inp.bones
+    local ibms_f32: *const f32 = inp.ibms_f32
+    local names_flat: *const u8 = inp.names_flat
+    local name_stride: usize = inp.name_stride
+    if bones == (0 as *const MexBone) or ibms_f32 == (0 as *const f32) or names_flat == (0 as *const u8) or name_stride == 0 then
+        return 0, MEX_ERR_INVAL
+    end
+    if dst == (0 as *u8) then
+        return 0, MEX_ERR_NOSPACE
+    end
+
+    local cap64: u64 = dst_cap as u64
+    local bones_bytes: u64 = (bone_count as u64) * 64
+    local base_bytes: u64 = (bone_count as u64) * 128
+    if base_bytes > cap64 then
+        return 0, MEX_ERR_NOSPACE
+    end
+
+    local _p: *u8 = 0 as *u8
+
+    // Validate all IBM floats are finite and all names are strict UTF-8, summing packed name pool size
+    local names_bytes: u64 = 0
+    local i: u32 = 0
+    while i < bone_count do
+        local k: u32 = 0
+        while k < 16 do
+            local fv: f32 = 0.0
+            _p = smem.copy((&fv) as *u8, ((ibms_f32 as usize) + ((i as usize) * 16 + (k as usize)) * 4) as *const u8, 4)
+            if not mex_f32_is_finite(fv) then
+                return 0, MEX_ERR_INVAL
+            end
+            k += 1
+        end
+
+        local slot: *const u8 = ((names_flat as usize) + (i as usize) * name_stride) as *const u8
+        local nlen: usize = 0
+        while nlen < name_stride and slot[nlen] ~= 0 do
+            nlen += 1
+        end
+        if not is_valid_utf8(slot, nlen) then
+            return 0, MEX_ERR_INVAL
+        end
+        local need: u64 = (nlen as u64) + 1
+        if need > (cap64 - base_bytes - names_bytes) then
+            return 0, MEX_ERR_NOSPACE
+        end
+        names_bytes += need
+        i += 1
+    end
+
+    // Write MexBone[bone_count] with deterministic FNV-1a name_hash, then IBMs, then packed NUL-terminated names
+    local name_cur: usize = base_bytes as usize
+    i = 0
+    while i < bone_count do
+        local slot: *const u8 = ((names_flat as usize) + (i as usize) * name_stride) as *const u8
+        local nlen: usize = 0
+        while nlen < name_stride and slot[nlen] ~= 0 do
+            nlen += 1
+        end
+
+        local b: MexBone
+        _p = smem.copy((&b) as *u8, ((bones as usize) + (i as usize) * sizeof(MexBone)) as *const u8, sizeof(MexBone))
+        b.name_hash = mex_bone_name_hash(slot, nlen)
+        _p = smem.copy(((dst as usize) + (i as usize) * sizeof(MexBone)) as *u8, (&b) as *const u8, sizeof(MexBone))
+
+        if nlen > 0 then
+            _p = smem.copy(((dst as usize) + name_cur) as *u8, slot, nlen)
+        end
+        dst[name_cur + nlen] = 0
+        name_cur += nlen + 1
+        i += 1
+    end
+
+    _p = smem.copy(((dst as usize) + (bones_bytes as usize)) as *u8, ibms_f32 as *const u8, bones_bytes as usize)
+    return name_cur, MEX_OK
+end
+
+export function mex_skel_read_ibm(sec_ptr: *const u8, sec: *const MexSectionDesc, bone_idx: u32, out_ibm16: *f32): i32
+    if sec_ptr == (0 as *const u8) or sec == (0 as *const MexSectionDesc) or out_ibm16 == (0 as *f32) then
+        return MEX_ERR_INVAL
+    end
+    if sec.kind ~= MEX_SEC_SKEL or sec.elem_stride ~= (sizeof(MexBone) as u32) then
+        return MEX_ERR_INVAL
+    end
+    if (sec.flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) == 0 then
+        return MEX_ERR_INVAL
+    end
+    local bone_count: u32 = sec.elem_count
+    if bone_idx >= bone_count then
+        return MEX_ERR_RANGE
+    end
+
+    local off: u64 = (bone_count as u64) * 64 + (bone_idx as u64) * 64
+    local len64: u64 = sec.byte_len
+    if off > len64 or 64 > (len64 - off) then
+        return MEX_ERR_INVAL
+    end
+
+    local tmp: [16]f32
+    local _p: *u8 = smem.copy((&tmp[0]) as *u8, ((sec_ptr as usize) + (off as usize)) as *const u8, 64)
+    local k: u32 = 0
+    while k < 16 do
+        if not mex_f32_is_finite(tmp[k]) then
+            return MEX_ERR_INVAL
+        end
+        k += 1
+    end
+    _p = smem.copy(out_ibm16 as *u8, (&tmp[0]) as *const u8, 64)
+    return MEX_OK
+end
+
+export function mex_skel_read_name(sec_ptr: *const u8, sec: *const MexSectionDesc, bone_idx: u32, out_buf: *u8, out_cap: usize): (usize, i32)
+    if sec_ptr == (0 as *const u8) or sec == (0 as *const MexSectionDesc) or out_buf == (0 as *u8) then
+        return 0, MEX_ERR_INVAL
+    end
+    if sec.kind ~= MEX_SEC_SKEL or sec.elem_stride ~= (sizeof(MexBone) as u32) then
+        return 0, MEX_ERR_INVAL
+    end
+    if (sec.flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) == 0 then
+        return 0, MEX_ERR_INVAL
+    end
+    local bone_count: u32 = sec.elem_count
+    if bone_idx >= bone_count then
+        return 0, MEX_ERR_RANGE
+    end
+
+    local sec_len: usize = sec.byte_len as usize
+    local base64: u64 = (bone_count as u64) * 128
+    if base64 > sec.byte_len then
+        return 0, MEX_ERR_INVAL
+    end
+
+    local cur: usize = base64 as usize
+    local bi: u32 = 0
+    while bi <= bone_idx do
+        local start: usize = cur
+        while cur < sec_len and sec_ptr[cur] ~= 0 do
+            cur += 1
+        end
+        if cur >= sec_len then
+            return 0, MEX_ERR_INVAL
+        end
+        if bi == bone_idx then
+            local nlen: usize = cur - start
+            local nptr: *const u8 = ((sec_ptr as usize) + start) as *const u8
+            if not is_valid_utf8(nptr, nlen) then
+                return 0, MEX_ERR_INVAL
+            end
+            if out_cap < (nlen + 1) then
+                return 0, MEX_ERR_NOSPACE
+            end
+            if nlen > 0 then
+                local _p: *u8 = smem.copy(out_buf, nptr, nlen)
+            end
+            out_buf[nlen] = 0
+            return nlen, MEX_OK
+        end
+        cur += 1
+        bi += 1
+    end
+    return 0, MEX_ERR_INVAL
+end
+
+// ============================================================================
 // Header CRC32C & Path Confinement Helpers
 // ============================================================================
 
@@ -924,6 +1158,10 @@ end
 // CRITICAL #1: Enforce exact elem_stride for EVERY fixed-stride section kind.
 // Rejects elem_stride == 0 on all fixed-stride sections and checks exact byte_len parity.
 function validate_section_stride(kind: u32, flags: u32, hdr_flags: u32, elem_count: u32, elem_stride: u32, byte_len: u64): bool
+    if (flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) ~= 0 and kind ~= MEX_SEC_SKEL then
+        return false
+    end
+
     local req_stride: u32 = 0
     local allow_trailing: bool = false
 
@@ -952,6 +1190,9 @@ function validate_section_stride(kind: u32, flags: u32, hdr_flags: u32, elem_cou
         req_stride = sizeof(MexMeshletCone) as u32
     elseif kind == MEX_SEC_SKEL then
         req_stride = sizeof(MexBone) as u32
+        if (flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) ~= 0 then
+            allow_trailing = true // trailing f32[bone_count * 16] IBMs + NUL-terminated UTF-8 name pool
+        end
     elseif kind == MEX_SEC_CLIPS then
         req_stride = sizeof(MexClipHeader) as u32
     elseif kind == MEX_SEC_COLLIDER then
@@ -965,6 +1206,9 @@ function validate_section_stride(kind: u32, flags: u32, hdr_flags: u32, elem_cou
     if req_stride > 0 then
         if elem_stride ~= req_stride then return false end
         local min_bytes: u64 = (elem_count as u64) * (req_stride as u64)
+        if kind == MEX_SEC_SKEL and (flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) ~= 0 then
+            min_bytes = (elem_count as u64) * 128
+        end
         if allow_trailing then
             return byte_len >= min_bytes
         else
@@ -1035,7 +1279,8 @@ export function mex_build_mexb(opts: *const MexBuildOpts, secs: *const MexBuildS
         if (s.flags & (~MEX_SEC_F_KNOWN_MASK)) ~= 0 then
             return 0, MEX_ERR_INVAL
         end
-        if s.elem_stride > 0 and s.kind ~= MEX_SEC_MREF and s.kind ~= MEX_SEC_COLLIDER then
+        local skel_ext: bool = (s.kind == MEX_SEC_SKEL) and ((s.flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) ~= 0)
+        if s.elem_stride > 0 and s.kind ~= MEX_SEC_MREF and s.kind ~= MEX_SEC_COLLIDER and not skel_ext then
             if (s.elem_count as u64) * (s.elem_stride as u64) ~= s.byte_len then
                 return 0, MEX_ERR_INVAL
             end
@@ -1656,17 +1901,57 @@ export function mex_validate_mexb(buf: *const u8, len: usize, scratch: *u8, scra
     end
 
     // 4. Validate topological skeleton DAG (-1 <= parent_idx < self_idx)
+    //    and optional extended IBMs + UTF-8 bone name pool
     if idx_skel ~= 0xFF then
         local d_sk: MexSectionDesc
         _p = smem.copy((&d_sk) as *u8, ((&secs[0] as usize) + (idx_skel as usize) * sizeof(MexSectionDesc)) as *const u8, sizeof(MexSectionDesc))
+        local has_ext: bool = (d_sk.flags & MEX_SEC_F_SKEL_HAS_IBMS_NAMES) ~= 0
+        local sk_base: usize = (buf as usize) + (d_sk.byte_off as usize)
+        local sk_ptr: *const u8 = sk_base as *const u8
+        local sk_len: usize = d_sk.byte_len as usize
+        local name_cur: usize = (d_sk.elem_count as usize) * 128
+
         i = 0
         while i < d_sk.elem_count do
             local b: MexBone
-            _p = smem.copy((&b) as *u8, ((buf as usize) + (d_sk.byte_off as usize) + (i as usize) * sizeof(MexBone)) as *const u8, sizeof(MexBone))
+            _p = smem.copy((&b) as *u8, (sk_base + (i as usize) * sizeof(MexBone)) as *const u8, sizeof(MexBone))
             if b.parent_idx < -1 or b.parent_idx >= (i as i32) then
                 return MEX_ERR_INVAL
             end
+            if has_ext then
+                local ibm_off: usize = (d_sk.elem_count as usize) * 64 + (i as usize) * 64
+                local k: u32 = 0
+                while k < 16 do
+                    local fv: f32 = 0.0
+                    _p = smem.copy((&fv) as *u8, (sk_base + ibm_off + (k as usize) * 4) as *const u8, 4)
+                    if not mex_f32_is_finite(fv) then
+                        return MEX_ERR_INVAL
+                    end
+                    k += 1
+                end
+
+                local name_start: usize = name_cur
+                while name_cur < sk_len and sk_ptr[name_cur] ~= 0 do
+                    name_cur += 1
+                end
+                if name_cur >= sk_len then
+                    return MEX_ERR_INVAL
+                end
+                local nlen: usize = name_cur - name_start
+                local nptr: *const u8 = (sk_base + name_start) as *const u8
+                if not is_valid_utf8(nptr, nlen) then
+                    return MEX_ERR_INVAL
+                end
+                if mex_bone_name_hash(nptr, nlen) ~= b.name_hash then
+                    return MEX_ERR_INVAL
+                end
+                name_cur += 1
+            end
             i += 1
+        end
+
+        if has_ext and name_cur ~= sk_len then
+            return MEX_ERR_INVAL
         end
     end
 

@@ -66,7 +66,7 @@ Section directory entries MUST be unique and sorted strictly ascending:
 | `MEX_SEC_MCONES` | `0x000A` | `MexMeshletCone` (`4 B`, static meshes only) |
 | `MEX_SEC_LODS` | `0x000B` | LOD switch thresholds & submesh ranges |
 | `MEX_SEC_MATS` | `0x000C` | `MATS` unified GPU material section (`MexMatSectionHeader` + 5 tables) |
-| `MEX_SEC_SKEL` | `0x000D` | `MexBone` (`64 B`) topological hierarchy (`-1 <= parent_idx < self_idx`) |
+| `MEX_SEC_SKEL` | `0x000D` | `MexBone` (`64 B`) topological hierarchy (`-1 <= parent_idx < self_idx`), plus optional `MEX_SEC_F_SKEL_HAS_IBMS_NAMES` (`1 << 5`) IBMs & UTF-8 bone name pool |
 | `MEX_SEC_CLIPS` | `0x000E` | `MexClipHeader` (`48 B`), `MexTrackDesc` (`32 B`), `MexQuatKey48` (`8 B`), `MexEventHook` (`24 B`), `MexVisemeKey` (`16 B`) |
 | `MEX_SEC_COLLIDER` | `0x000F` | `MexSdfColliderDesc` (`48 B`) narrow-band `snorm16` `8^3` BrickTree SDF |
 | `MEX_SEC_MREF` | `0x0010` | `MexExternalRef` (`48 B`) content-addressed `BLAKE3-256` references + confined hints |
@@ -102,6 +102,16 @@ Two vertices on opposite sides of a `MexVertexChunk` boundary representing the s
 - `mex_validate_mexb` enforces that `MexVertexChunk` intervals contiguously and disjointly partition `[0..vertex_count)` and hashes each vertex's global integer lattice coordinate `(gx, gy, gz)` into a caller-provided open-addressed table in a single `O(V)` pass.
 - When `MEX_SEC_VMORPH` is present, `vertex_count` MUST be `<= 65,536` (matching the `u16` vertex index in `MexMorphDelta.vertex_and_target`), and entries MUST be sorted strictly ascending by `(vertex_idx << 16) | target_idx` with `vertex_idx < vertex_count`. Seam-twin morph delta comparison uses binary search (`O(V log M + M)` total).
 - Any non-`MEX_VFLAG_SPLIT_INTENTIONAL` seam-twin collision with differing skinning words or morph position deltas fails with `MEX_ERR_INVAL`.
+
+### 3.4 Extended `SKEL` Inverse Bind Matrices & UTF-8 Bone Name Pool
+
+- `MEX_SEC_F_SKEL_HAS_IBMS_NAMES` (`1 << 5`) is permitted **only** on `MEX_SEC_SKEL` (rejected on any other section kind with `MEX_ERR_INVAL`).
+- When `MEX_SEC_F_SKEL_HAS_IBMS_NAMES` is clear, `MEX_SEC_SKEL` has exact length `bone_count * 64` (`MexBone[bone_count]`, `elem_stride == 64`).
+- When `MEX_SEC_F_SKEL_HAS_IBMS_NAMES` is set (`elem_count == bone_count`, `elem_stride == 64`), the section payload is laid out contiguously as:
+  1. `[0 .. bone_count * 64)`: `MexBone[bone_count]`
+  2. `[bone_count * 64 .. bone_count * 128)`: `f32[bone_count * 16]` column-major `4×4` `inverseBindMatrices` (`64 B` per bone; every float MUST be finite — `NaN`/`±Inf` fails with `MEX_ERR_INVAL`)
+  3. `[bone_count * 128 .. byte_len)`: exactly `bone_count` contiguous NUL-terminated strict RFC 3629 UTF-8 bone names (`[name_0, 0x00, name_1, 0x00, ...]`) with zero trailing unconsumed bytes after the `bone_count`-th NUL.
+- Every bone `i` MUST satisfy `MexBone[i].name_hash == mex_bone_name_hash(name_i_ptr, name_i_len)`, where `mex_bone_name_hash` is 32-bit FNV-1a (`offset_basis = 0x811C9DC5`, `prime = 0x01000193`, yielding `0x811C9DC5` for an empty name).
 
 ---
 

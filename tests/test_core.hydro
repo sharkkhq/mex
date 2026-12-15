@@ -411,6 +411,170 @@ export function test_skinned_morphed_seam_twins(arena: *u8, arena_sz: usize): i3
     if b_rc3 ~= mex.MEX_OK then return 116 end
     if mex.mex_validate_mexb(arena, out_sz3, scratch, 32768) ~= mex.MEX_OK then return 117 end
 
+    return test_skel_ext_roundtrip(arena, scratch)
+end
+
+// Helper: Extended SKEL (MEX_SEC_F_SKEL_HAS_IBMS_NAMES) 4-bone skinned .mexb round-trip
+function test_skel_ext_roundtrip(arena: *u8, scratch: *u8): i32
+    local _p: *u8 = 0 as *u8
+
+    local chunk: mex.MexVertexChunk
+    _p = smem.zero((&chunk) as *u8, sizeof(mex.MexVertexChunk))
+    chunk.vertex_count = 3
+    chunk.meshlet_count = 1
+
+    local vpos: [3]mex.MexVpos
+    if mex.mex_lattice_encode_vpos(100, 200, 300, &chunk, 0x00FF, &vpos[0]) ~= mex.MEX_OK then return 118 end
+    if mex.mex_lattice_encode_vpos(200, 300, 400, &chunk, 0x00FF, &vpos[1]) ~= mex.MEX_OK then return 118 end
+    if mex.mex_lattice_encode_vpos(500, 600, 700, &chunk, 0x00FF, &vpos[2]) ~= mex.MEX_OK then return 118 end
+
+    local ebones: [4]mex.MexBone
+    _p = smem.zero((&ebones[0]) as *u8, sizeof(mex.MexBone) * 4)
+    local ebi: u32 = 0
+    while ebi < 4 do
+        ebones[ebi].parent_idx = (ebi as i32) - 1
+        ebones[ebi].bind_q[3] = 1.0
+        ebones[ebi].bind_s[0] = 1.0
+        ebones[ebi].bind_s[1] = 1.0
+        ebones[ebi].bind_s[2] = 1.0
+        ebi += 1
+    end
+
+    local eibms: [64]f32
+    _p = smem.zero((&eibms[0]) as *u8, 64 * 4)
+    ebi = 0
+    while ebi < 4 do
+        local base_m: u32 = ebi * 16
+        eibms[base_m + 0]  = 1.0 + (ebi as f32) * 0.25
+        eibms[base_m + 5]  = 1.0 - (ebi as f32) * 0.125
+        eibms[base_m + 10] = 1.0
+        eibms[base_m + 12] = -0.5 * ((ebi + 1) as f32)
+        eibms[base_m + 13] = 0.75 * (ebi as f32)
+        eibms[base_m + 14] = 0.125 * ((ebi + 2) as f32)
+        eibms[base_m + 15] = 1.0
+        ebi += 1
+    end
+
+    // Fixed-stride 32-byte NUL-terminated bone name slots
+    local enames: [128]u8
+    _p = smem.zero(&enames[0], 128)
+    _p = smem.copy(&enames[0],  "pelvis", 6)
+    _p = smem.copy(&enames[32], "spine_01", 8)
+    _p = smem.copy(&enames[64], "weaponrootright", 15)
+    _p = smem.copy(&enames[96], "head", 4)
+
+    local skel_inp: mex.MexSkelExtInput
+    skel_inp.bones = &ebones[0]
+    skel_inp.ibms_f32 = &eibms[0]
+    skel_inp.names_flat = &enames[0]
+    skel_inp.name_stride = 32
+    skel_inp.bone_count = 4
+    skel_inp.pad0 = 0
+
+    local skel_ext_buf: [1024]u8
+    local skel_ext_sz, skel_ext_rc = mex.mex_skel_build_extended(&skel_inp, &skel_ext_buf[0], 1024)
+    if skel_ext_rc ~= mex.MEX_OK or skel_ext_sz ~= (4 * 128 + 7 + 9 + 16 + 5) then return 118 end
+
+    // Skin 3 vertices to valid bone indices 0..3
+    local ej: [4]u16
+    local ew: [4]f32
+    ej[0] = 0
+    ej[1] = 2
+    ej[2] = 0
+    ej[3] = 0
+    ew[0] = 0.75
+    ew[1] = 0.25
+    ew[2] = 0.0
+    ew[3] = 0.0
+    local esk: mex.MexSkin4Compact
+    if mex.mex_quantize_skin4_compact(&ej[0], &ew[0], &esk) ~= mex.MEX_OK then return 119 end
+    local vskin: [3]mex.MexSkin4Compact
+    _p = smem.copy((&vskin[0]) as *u8, (&esk) as *const u8, sizeof(mex.MexSkin4Compact))
+    _p = smem.copy((&vskin[1]) as *u8, (&esk) as *const u8, sizeof(mex.MexSkin4Compact))
+    _p = smem.copy((&vskin[2]) as *u8, (&esk) as *const u8, sizeof(mex.MexSkin4Compact))
+
+    local eopts: mex.MexBuildOpts
+    _p = smem.zero((&eopts) as *u8, sizeof(mex.MexBuildOpts))
+    eopts.kind = mex.MEX_KIND_ASSET
+    eopts.page_shift = 0
+    eopts.grid_exp = -14
+    eopts.flags = mex.MEX_HDR_F_SKINNED
+    eopts.vertex_count = 3
+    eopts.bone_count = 4
+    eopts.vchunk_count = 1
+
+    local esecs: [4]mex.MexBuildSection
+    esecs[0].kind = mex.MEX_SEC_VCHUNKS
+    esecs[0].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    esecs[0].data = (&chunk) as *const u8
+    esecs[0].byte_len = 32
+    esecs[0].elem_count = 1
+    esecs[0].elem_stride = 32
+
+    esecs[1].kind = mex.MEX_SEC_VPOS
+    esecs[1].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    esecs[1].data = (&vpos[0]) as *const u8
+    esecs[1].byte_len = 24
+    esecs[1].elem_count = 3
+    esecs[1].elem_stride = 8
+
+    esecs[2].kind = mex.MEX_SEC_VSKIN
+    esecs[2].flags = mex.MEX_SEC_F_GPU_UPLOAD | mex.MEX_SEC_F_SKIN_4COMPACT
+    esecs[2].data = (&vskin[0]) as *const u8
+    esecs[2].byte_len = 24
+    esecs[2].elem_count = 3
+    esecs[2].elem_stride = 8
+
+    esecs[3].kind = mex.MEX_SEC_SKEL
+    esecs[3].flags = mex.MEX_SEC_F_SKEL_HAS_IBMS_NAMES
+    esecs[3].data = &skel_ext_buf[0]
+    esecs[3].byte_len = skel_ext_sz as u64
+    esecs[3].elem_count = 4
+    esecs[3].elem_stride = 64
+
+    local out_sz4, b_rc4 = mex.mex_build_mexb(&eopts, &esecs[0], 4, arena, 32768)
+    if b_rc4 ~= mex.MEX_OK then return 120 end
+    if mex.mex_validate_mexb(arena, out_sz4, scratch, 32768) ~= mex.MEX_OK then return 121 end
+
+    // Verify bit-identical IBM and UTF-8 bone name round-trip via mex_skel_read_ibm & mex_skel_read_name
+    local sk_desc: mex.MexSectionDesc
+    if mex.mex_find_section(arena, out_sz4, mex.MEX_SEC_SKEL, &sk_desc) ~= mex.MEX_OK then return 122 end
+    local sk_ptr: *const u8 = ((arena as usize) + (sk_desc.byte_off as usize)) as *const u8
+
+    ebi = 0
+    while ebi < 4 do
+        local got_ibm: [16]f32
+        if mex.mex_skel_read_ibm(sk_ptr, &sk_desc, ebi, &got_ibm[0]) ~= mex.MEX_OK then
+            return 123
+        end
+        local k: u32 = 0
+        while k < 16 do
+            if mex.mex_f32_to_bits(got_ibm[k]) ~= mex.mex_f32_to_bits(eibms[ebi * 16 + k]) then
+                return 124
+            end
+            k += 1
+        end
+
+        local got_name: [32]u8
+        local nlen, nrc = mex.mex_skel_read_name(sk_ptr, &sk_desc, ebi, &got_name[0], 32)
+        if nrc ~= mex.MEX_OK or got_name[nlen] ~= 0 then return 125 end
+        local exp_slot: *const u8 = &enames[(ebi as usize) * 32]
+        local exp_len: usize = cstr_len(exp_slot)
+        if nlen ~= exp_len or not smem.eq(&got_name[0], exp_slot, exp_len) then return 126 end
+
+        local b_chk: mex.MexBone
+        _p = smem.copy((&b_chk) as *u8, ((sk_ptr as usize) + (ebi as usize) * sizeof(mex.MexBone)) as *const u8, sizeof(mex.MexBone))
+        if b_chk.name_hash ~= mex.mex_bone_name_hash(&got_name[0], nlen) then return 127 end
+        ebi += 1
+    end
+
+    // Boundary checks on readers: bone_idx out of range -> MEX_ERR_RANGE, small out_cap -> MEX_ERR_NOSPACE
+    local dummy_ibm: [16]f32
+    if mex.mex_skel_read_ibm(sk_ptr, &sk_desc, 4, &dummy_ibm[0]) ~= mex.MEX_ERR_RANGE then return 128 end
+    local tiny_name: [4]u8
+    local _tn0, tn_rc = mex.mex_skel_read_name(sk_ptr, &sk_desc, 2, &tiny_name[0], 4)
+    if tn_rc ~= mex.MEX_ERR_NOSPACE then return 129 end
+
     return 0
 end
 
@@ -787,6 +951,141 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     bad_utf8[43] = 65
     local _bu1, nul_rc = mtxt.mex_text_compile_to_mexb(&bad_utf8[0], 45, scratch, 262144, bin_buf, 16384)
     if nul_rc ~= mex.MEX_ERR_SYNTAX then return 341 end
+
+    return test_skel_ext_adversarial(scratch, bin_buf)
+end
+
+// Helper: Extended SKEL adversarial matrix (keeps AArch64 stack frames compact)
+function test_skel_ext_adversarial(scratch: *u8, bin_buf: *u8): i32
+    local _p: *u8 = 0 as *u8
+
+    local sbones: [2]mex.MexBone
+    _p = smem.zero((&sbones[0]) as *u8, sizeof(mex.MexBone) * 2)
+    sbones[0].parent_idx = -1
+    sbones[1].parent_idx = 0
+    local sibms: [32]f32
+    _p = smem.zero((&sibms[0]) as *u8, 32 * 4)
+    sibms[0] = 1.0
+    sibms[5] = 1.0
+    sibms[10] = 1.0
+    sibms[15] = 1.0
+    sibms[16] = 1.0
+    sibms[21] = 1.0
+    sibms[26] = 1.0
+    sibms[31] = 1.0
+    local snames: [64]u8
+    _p = smem.zero(&snames[0], 64)
+    _p = smem.copy(&snames[0], "pelvis", 6)
+    _p = smem.copy(&snames[32], "head", 4)
+
+    local sinp: mex.MexSkelExtInput
+    sinp.bones = &sbones[0]
+    sinp.ibms_f32 = &sibms[0]
+    sinp.names_flat = &snames[0]
+    sinp.name_stride = 32
+    sinp.bone_count = 2
+    sinp.pad0 = 0
+
+    local sbuf: [512]u8
+    local sbuf_mut: [512]u8
+    local ssz, src = mex.mex_skel_build_extended(&sinp, &sbuf[0], 512)
+    if src ~= mex.MEX_OK then return 342 end
+
+    local sopts: mex.MexBuildOpts
+    _p = smem.zero((&sopts) as *u8, sizeof(mex.MexBuildOpts))
+    sopts.kind = mex.MEX_KIND_RIG
+    sopts.grid_exp = -14
+    sopts.bone_count = 2
+    local ssec: mex.MexBuildSection
+    ssec.kind = mex.MEX_SEC_SKEL
+    ssec.flags = mex.MEX_SEC_F_SKEL_HAS_IBMS_NAMES
+    ssec.data = &sbuf[0]
+    ssec.byte_len = ssz as u64
+    ssec.elem_count = 2
+    ssec.elem_stride = 64
+
+    // Baseline valid extended SKEL
+    local s_ok_sz, s_ok_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_ok_rc ~= mex.MEX_OK then return 343 end
+    if mex.mex_validate_mexb(bin_buf, s_ok_sz, scratch, 16384) ~= mex.MEX_OK then return 344 end
+
+    // Adv 1: NaN in IBM -> MEX_ERR_INVAL (both builder and validator)
+    local nan_f: f32 = mex.mex_bits_to_f32(0x7FC00000)
+    sibms[3] = nan_f
+    local _nsz, nrc_b = mex.mex_skel_build_extended(&sinp, &sbuf_mut[0], 512)
+    if nrc_b ~= mex.MEX_ERR_INVAL then return 345 end
+    sibms[3] = 0.0
+    _p = smem.copy(&sbuf_mut[0], &sbuf[0], ssz)
+    _p = smem.copy(&sbuf_mut[2 * 64 + 12], (&nan_f) as *const u8, 4) // inject NaN into bone 0 IBM[3]
+    ssec.data = &sbuf_mut[0]
+    local s_nan_sz, s_nan_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_nan_rc ~= mex.MEX_OK then return 346 end
+    if mex.mex_validate_mexb(bin_buf, s_nan_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 347 end
+
+    // Adv 2: Truncated name pool / missing trailing NUL -> MEX_ERR_INVAL
+    ssec.data = &sbuf[0]
+    ssec.byte_len = (ssz - 1) as u64
+    local s_tr_sz, s_tr_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_tr_rc ~= mex.MEX_OK then return 348 end
+    if mex.mex_validate_mexb(bin_buf, s_tr_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 349 end
+
+    // Adv 3: Trailing garbage byte after last NUL -> MEX_ERR_INVAL
+    _p = smem.copy(&sbuf_mut[0], &sbuf[0], ssz)
+    sbuf_mut[ssz] = 0x42
+    ssec.data = &sbuf_mut[0]
+    ssec.byte_len = (ssz + 1) as u64
+    local s_ga_sz, s_ga_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_ga_rc ~= mex.MEX_OK then return 350 end
+    if mex.mex_validate_mexb(bin_buf, s_ga_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 351 end
+
+    // Adv 4: Mismatched name_hash -> MEX_ERR_INVAL
+    _p = smem.copy(&sbuf_mut[0], &sbuf[0], ssz)
+    sbuf_mut[0] ^= 0x01 // flip bit in bone 0 name_hash
+    ssec.data = &sbuf_mut[0]
+    ssec.byte_len = ssz as u64
+    local s_mh_sz, s_mh_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_mh_rc ~= mex.MEX_OK then return 352 end
+    if mex.mex_validate_mexb(bin_buf, s_mh_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 353 end
+
+    // Adv 5: Invalid UTF-8 in bone name pool -> MEX_ERR_INVAL (even with matching hash)
+    _p = smem.copy(&sbuf_mut[0], &sbuf[0], ssz)
+    sbuf_mut[2 * 128] = 0xC0 // overlong UTF-8 lead byte in bone 0 name
+    sbuf_mut[2 * 128 + 1] = 0xAF
+    local bad_h: u32 = mex.mex_bone_name_hash(&sbuf_mut[2 * 128], 6)
+    _p = smem.copy(&sbuf_mut[0], (&bad_h) as *const u8, 4)
+    ssec.data = &sbuf_mut[0]
+    local s_u8_sz, s_u8_rc = mex.mex_build_mexb(&sopts, &ssec, 1, bin_buf, 16384)
+    if s_u8_rc ~= mex.MEX_OK then return 354 end
+    if mex.mex_validate_mexb(bin_buf, s_u8_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 355 end
+
+    // Adv 6: MEX_SEC_F_SKEL_HAS_IBMS_NAMES placed on MEX_SEC_VPOS -> MEX_ERR_INVAL
+    local c0: mex.MexVertexChunk
+    _p = smem.zero((&c0) as *u8, sizeof(mex.MexVertexChunk))
+    c0.vertex_count = 2
+    local vp2: [2]mex.MexVpos
+    _p = smem.zero((&vp2[0]) as *u8, sizeof(mex.MexVpos) * 2)
+    local mopts: mex.MexBuildOpts
+    _p = smem.zero((&mopts) as *u8, sizeof(mex.MexBuildOpts))
+    mopts.kind = mex.MEX_KIND_MESH
+    mopts.grid_exp = -14
+    mopts.vertex_count = 2
+    mopts.vchunk_count = 1
+    local msecs: [2]mex.MexBuildSection
+    msecs[0].kind = mex.MEX_SEC_VCHUNKS
+    msecs[0].flags = mex.MEX_SEC_F_GPU_UPLOAD
+    msecs[0].data = (&c0) as *const u8
+    msecs[0].byte_len = 32
+    msecs[0].elem_count = 1
+    msecs[0].elem_stride = 32
+    msecs[1].kind = mex.MEX_SEC_VPOS
+    msecs[1].flags = mex.MEX_SEC_F_GPU_UPLOAD | mex.MEX_SEC_F_SKEL_HAS_IBMS_NAMES
+    msecs[1].data = (&vp2[0]) as *const u8
+    msecs[1].byte_len = 16
+    msecs[1].elem_count = 2
+    msecs[1].elem_stride = 8
+    local s_vp_sz, s_vp_rc = mex.mex_build_mexb(&mopts, &msecs[0], 2, bin_buf, 16384)
+    if s_vp_rc ~= mex.MEX_OK then return 356 end
+    if mex.mex_validate_mexb(bin_buf, s_vp_sz, scratch, 16384) ~= mex.MEX_ERR_INVAL then return 357 end
 
     return 0
 end
