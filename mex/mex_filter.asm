@@ -171,13 +171,13 @@ contract mex_filter_decode
 end
 end
 region text
-// @hydro-local transpose_encode src const*u8 src/mex_filter.hydro 13 1 4 0 8 7
-// @hydro-local transpose_encode dst *u8 src/mex_filter.hydro 13 0 0 0 8 3
-// @hydro-local transpose_encode count usize src/mex_filter.hydro 13 1 3 0 8 7
-// @hydro-local transpose_encode stride usize src/mex_filter.hydro 13 1 2 0 8 7
-// @hydro-local transpose_encode i usize src/mex_filter.hydro 14 1 1 0 8 6
-// @hydro-local transpose_encode s usize src/mex_filter.hydro 16 1 0 0 8 6
-// @loc src/mex_filter.hydro:13
+// @hydro-local transpose_encode src const*u8 mex_filter.hydro 13 1 4 0 8 7
+// @hydro-local transpose_encode dst *u8 mex_filter.hydro 13 0 0 0 8 3
+// @hydro-local transpose_encode count usize mex_filter.hydro 13 1 3 0 8 7
+// @hydro-local transpose_encode stride usize mex_filter.hydro 13 1 2 0 8 7
+// @hydro-local transpose_encode i usize mex_filter.hydro 14 1 1 0 8 6
+// @hydro-local transpose_encode s usize mex_filter.hydro 16 1 0 0 8 6
+// @loc mex_filter.hydro:13
 align 4
 transpose_encode:
     do
@@ -190,21 +190,21 @@ transpose_encode:
             mem64[stack + frame.l1] = a1
             r_s3 := a2
             r_s2 := a3
-        // @loc src/mex_filter.hydro:14
+        // @loc mex_filter.hydro:14
             r_s1 = 0
-        // @loc src/mex_filter.hydro:15
+        // @loc mex_filter.hydro:15
             .L0:
             if r_s1 >=u r_s3 then
                 goto .L1
             end
-        // @loc src/mex_filter.hydro:16
+        // @loc mex_filter.hydro:16
             r_s0 = 0
-        // @loc src/mex_filter.hydro:17
+        // @loc mex_filter.hydro:17
             .L2:
             if r_s0 >=u r_s2 then
                 goto .L3
             end
-        // @loc src/mex_filter.hydro:18
+        // @loc mex_filter.hydro:18
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -219,11 +219,11 @@ transpose_encode:
             t0 = mem8[r_s4 + t0]
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:19
+        // @loc mex_filter.hydro:19
             r_s0 += 1
             goto .L2
             .L3:
-        // @loc src/mex_filter.hydro:21
+        // @loc mex_filter.hydro:21
             r_s1 += 1
             goto .L0
             .L1:
@@ -232,13 +232,13 @@ transpose_encode:
         ret
     end
 
-// @hydro-local transpose_decode src const*u8 src/mex_filter.hydro 25 1 4 0 8 7
-// @hydro-local transpose_decode dst *u8 src/mex_filter.hydro 25 0 0 0 8 3
-// @hydro-local transpose_decode count usize src/mex_filter.hydro 25 1 3 0 8 7
-// @hydro-local transpose_decode stride usize src/mex_filter.hydro 25 1 2 0 8 7
-// @hydro-local transpose_decode i usize src/mex_filter.hydro 26 1 1 0 8 6
-// @hydro-local transpose_decode s usize src/mex_filter.hydro 28 1 0 0 8 6
-// @loc src/mex_filter.hydro:25
+// @hydro-local transpose_decode src const*u8 mex_filter.hydro 25 1 4 0 8 7
+// @hydro-local transpose_decode dst *u8 mex_filter.hydro 25 0 0 0 8 3
+// @hydro-local transpose_decode count usize mex_filter.hydro 25 1 3 0 8 7
+// @hydro-local transpose_decode stride usize mex_filter.hydro 25 1 2 0 8 7
+// @hydro-local transpose_decode i usize mex_filter.hydro 26 1 1 0 8 6
+// @hydro-local transpose_decode s usize mex_filter.hydro 28 1 0 0 8 6
+// @loc mex_filter.hydro:25
 align 4
 transpose_decode:
     do
@@ -251,21 +251,21 @@ transpose_decode:
             mem64[stack + frame.l1] = a1
             r_s3 := a2
             r_s2 := a3
-        // @loc src/mex_filter.hydro:26
+        // @loc mex_filter.hydro:26
             r_s1 = 0
-        // @loc src/mex_filter.hydro:27
+        // @loc mex_filter.hydro:27
             .L4:
             if r_s1 >=u r_s3 then
                 goto .L5
             end
-        // @loc src/mex_filter.hydro:28
+        // @loc mex_filter.hydro:28
             r_s0 = 0
-        // @loc src/mex_filter.hydro:29
+        // @loc mex_filter.hydro:29
             .L6:
             if r_s0 >=u r_s2 then
                 goto .L7
             end
-        // @loc src/mex_filter.hydro:30
+        // @loc mex_filter.hydro:30
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s1
@@ -280,11 +280,11 @@ transpose_decode:
             t0 = mem8[r_s4 + t0]
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:31
+        // @loc mex_filter.hydro:31
             r_s0 += 1
             goto .L6
             .L7:
-        // @loc src/mex_filter.hydro:33
+        // @loc mex_filter.hydro:33
             r_s1 += 1
             goto .L4
             .L5:
@@ -293,18 +293,18 @@ transpose_decode:
         ret
     end
 
-// @hydro-local vpos_encode src const*u8 src/mex_filter.hydro 38 0 0 0 8 3
-// @hydro-local vpos_encode dst *u8 src/mex_filter.hydro 38 0 0 8 8 3
-// @hydro-local vpos_encode count usize src/mex_filter.hydro 38 1 4 0 8 7
-// @hydro-local vpos_encode prev [4]u16 src/mex_filter.hydro 39 0 0 16 8 2
-// @hydro-local vpos_encode i usize src/mex_filter.hydro 44 1 1 0 8 6
-// @hydro-local vpos_encode base usize src/mex_filter.hydro 46 0 0 24 8 2
-// @hydro-local vpos_encode lane usize src/mex_filter.hydro 47 1 0 0 8 6
-// @hydro-local vpos_encode lo u16 src/mex_filter.hydro 49 0 0 32 2 2
-// @hydro-local vpos_encode hi u16 src/mex_filter.hydro 50 0 0 40 2 2
-// @hydro-local vpos_encode cur u16 src/mex_filter.hydro 51 1 2 0 2 6
-// @hydro-local vpos_encode delta u16 src/mex_filter.hydro 52 1 3 0 2 6
-// @loc src/mex_filter.hydro:38
+// @hydro-local vpos_encode src const*u8 mex_filter.hydro 38 0 0 0 8 3
+// @hydro-local vpos_encode dst *u8 mex_filter.hydro 38 0 0 8 8 3
+// @hydro-local vpos_encode count usize mex_filter.hydro 38 1 4 0 8 7
+// @hydro-local vpos_encode prev [4]u16 mex_filter.hydro 39 0 0 16 8 2
+// @hydro-local vpos_encode i usize mex_filter.hydro 44 1 1 0 8 6
+// @hydro-local vpos_encode base usize mex_filter.hydro 46 0 0 24 8 2
+// @hydro-local vpos_encode lane usize mex_filter.hydro 47 1 0 0 8 6
+// @hydro-local vpos_encode lo u16 mex_filter.hydro 49 0 0 32 2 2
+// @hydro-local vpos_encode hi u16 mex_filter.hydro 50 0 0 40 2 2
+// @hydro-local vpos_encode cur u16 mex_filter.hydro 51 1 2 0 2 6
+// @hydro-local vpos_encode delta u16 mex_filter.hydro 52 1 3 0 2 6
+// @loc mex_filter.hydro:38
 align 4
 vpos_encode:
     do
@@ -316,8 +316,8 @@ vpos_encode:
             mem64[stack + frame.l0] = a0
             mem64[stack + frame.l1] = a1
             r_s4 := a2
-        // @loc src/mex_filter.hydro:39
-        // @loc src/mex_filter.hydro:40
+        // @loc mex_filter.hydro:39
+        // @loc mex_filter.hydro:40
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -328,7 +328,7 @@ vpos_encode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:41
+        // @loc mex_filter.hydro:41
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 1
@@ -339,7 +339,7 @@ vpos_encode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:42
+        // @loc mex_filter.hydro:42
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 2
@@ -350,7 +350,7 @@ vpos_encode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:43
+        // @loc mex_filter.hydro:43
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 3
@@ -361,25 +361,25 @@ vpos_encode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:44
+        // @loc mex_filter.hydro:44
             r_s1 = 0
-        // @loc src/mex_filter.hydro:45
+        // @loc mex_filter.hydro:45
             .L8:
             if r_s1 >=u r_s4 then
                 goto .L9
             end
-        // @loc src/mex_filter.hydro:46
+        // @loc mex_filter.hydro:46
             t0 := r_s1
             t0 <<= 3
             mem64[stack + frame.l5] = t0
-        // @loc src/mex_filter.hydro:47
+        // @loc mex_filter.hydro:47
             r_s0 = 0
-        // @loc src/mex_filter.hydro:48
+        // @loc mex_filter.hydro:48
             .L10:
             if r_s0 >=u 4 then
                 goto .L11
             end
-        // @loc src/mex_filter.hydro:49
+        // @loc mex_filter.hydro:49
             t0 = mem64[stack + frame.l5]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -391,7 +391,7 @@ vpos_encode:
             t0 = mem8[t1 + t0]
             t0 = zext16(t0)
             mem64[stack + frame.l7] = t0
-        // @loc src/mex_filter.hydro:50
+        // @loc mex_filter.hydro:50
             t0 = mem64[stack + frame.l5]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -404,7 +404,7 @@ vpos_encode:
             t0 = mem8[t1 + t0]
             t0 = zext16(t0)
             mem64[stack + frame.l8] = t0
-        // @loc src/mex_filter.hydro:51
+        // @loc mex_filter.hydro:51
             t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l8]
@@ -414,7 +414,7 @@ vpos_encode:
             t0 = mem64[stack + frame.e0]
             t0 |= t1
             r_s2 := t0
-        // @loc src/mex_filter.hydro:52
+        // @loc mex_filter.hydro:52
             t0 := r_s2
             mem64[stack + frame.e0] = t0
             addr_stack @t1, frame.l3
@@ -425,11 +425,11 @@ vpos_encode:
             t0 = zext16(t0)
             t0 = zext16(t0)
             r_s3 := t0
-        // @loc src/mex_filter.hydro:53
+        // @loc mex_filter.hydro:53
             t0 := r_s2
             addr_stack @t1, frame.l3
             mem16[t1 + r_s0 * 2] = t0
-        // @loc src/mex_filter.hydro:54
+        // @loc mex_filter.hydro:54
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -445,7 +445,7 @@ vpos_encode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:55
+        // @loc mex_filter.hydro:55
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -463,11 +463,11 @@ vpos_encode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:56
+        // @loc mex_filter.hydro:56
             r_s0 += 1
             goto .L10
             .L11:
-        // @loc src/mex_filter.hydro:58
+        // @loc mex_filter.hydro:58
             r_s1 += 1
             goto .L8
             .L9:
@@ -476,18 +476,18 @@ vpos_encode:
         ret
     end
 
-// @hydro-local vpos_decode src const*u8 src/mex_filter.hydro 62 0 0 0 8 3
-// @hydro-local vpos_decode dst *u8 src/mex_filter.hydro 62 0 0 8 8 3
-// @hydro-local vpos_decode count usize src/mex_filter.hydro 62 1 3 0 8 7
-// @hydro-local vpos_decode prev [4]u16 src/mex_filter.hydro 63 0 0 16 8 2
-// @hydro-local vpos_decode i usize src/mex_filter.hydro 68 1 2 0 8 6
-// @hydro-local vpos_decode base usize src/mex_filter.hydro 70 1 4 0 8 6
-// @hydro-local vpos_decode lane usize src/mex_filter.hydro 71 1 0 0 8 6
-// @hydro-local vpos_decode lo u16 src/mex_filter.hydro 73 0 0 24 2 2
-// @hydro-local vpos_decode hi u16 src/mex_filter.hydro 74 0 0 32 2 2
-// @hydro-local vpos_decode delta u16 src/mex_filter.hydro 75 0 0 40 2 2
-// @hydro-local vpos_decode cur u16 src/mex_filter.hydro 76 1 1 0 2 6
-// @loc src/mex_filter.hydro:62
+// @hydro-local vpos_decode src const*u8 mex_filter.hydro 62 0 0 0 8 3
+// @hydro-local vpos_decode dst *u8 mex_filter.hydro 62 0 0 8 8 3
+// @hydro-local vpos_decode count usize mex_filter.hydro 62 1 3 0 8 7
+// @hydro-local vpos_decode prev [4]u16 mex_filter.hydro 63 0 0 16 8 2
+// @hydro-local vpos_decode i usize mex_filter.hydro 68 1 2 0 8 6
+// @hydro-local vpos_decode base usize mex_filter.hydro 70 1 4 0 8 6
+// @hydro-local vpos_decode lane usize mex_filter.hydro 71 1 0 0 8 6
+// @hydro-local vpos_decode lo u16 mex_filter.hydro 73 0 0 24 2 2
+// @hydro-local vpos_decode hi u16 mex_filter.hydro 74 0 0 32 2 2
+// @hydro-local vpos_decode delta u16 mex_filter.hydro 75 0 0 40 2 2
+// @hydro-local vpos_decode cur u16 mex_filter.hydro 76 1 1 0 2 6
+// @loc mex_filter.hydro:62
 align 4
 vpos_decode:
     do
@@ -499,8 +499,8 @@ vpos_decode:
             mem64[stack + frame.l0] = a0
             mem64[stack + frame.l1] = a1
             r_s3 := a2
-        // @loc src/mex_filter.hydro:63
-        // @loc src/mex_filter.hydro:64
+        // @loc mex_filter.hydro:63
+        // @loc mex_filter.hydro:64
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -511,7 +511,7 @@ vpos_decode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:65
+        // @loc mex_filter.hydro:65
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 1
@@ -522,7 +522,7 @@ vpos_decode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:66
+        // @loc mex_filter.hydro:66
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 2
@@ -533,7 +533,7 @@ vpos_decode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:67
+        // @loc mex_filter.hydro:67
             addr_stack @t0, frame.l3
             mem64[stack + frame.e0] = t0
             t0 = 3
@@ -544,25 +544,25 @@ vpos_decode:
             t0 = 0
             t1 = mem64[stack + frame.e0]
             mem16[t1] = t0
-        // @loc src/mex_filter.hydro:68
+        // @loc mex_filter.hydro:68
             r_s2 = 0
-        // @loc src/mex_filter.hydro:69
+        // @loc mex_filter.hydro:69
             .L12:
             if r_s2 >=u r_s3 then
                 goto .L13
             end
-        // @loc src/mex_filter.hydro:70
+        // @loc mex_filter.hydro:70
             t0 := r_s2
             t0 <<= 3
             r_s4 := t0
-        // @loc src/mex_filter.hydro:71
+        // @loc mex_filter.hydro:71
             r_s0 = 0
-        // @loc src/mex_filter.hydro:72
+        // @loc mex_filter.hydro:72
             .L14:
             if r_s0 >=u 4 then
                 goto .L15
             end
-        // @loc src/mex_filter.hydro:73
+        // @loc mex_filter.hydro:73
             t0 := r_s0
             t0 <<= 1
             t0 *= r_s3
@@ -571,7 +571,7 @@ vpos_decode:
             t0 = mem8[t1 + t0]
             t0 = zext16(t0)
             mem64[stack + frame.l7] = t0
-        // @loc src/mex_filter.hydro:74
+        // @loc mex_filter.hydro:74
             t0 := r_s0
             t0 <<= 1
             t0 += 1
@@ -581,7 +581,7 @@ vpos_decode:
             t0 = mem8[t1 + t0]
             t0 = zext16(t0)
             mem64[stack + frame.l8] = t0
-        // @loc src/mex_filter.hydro:75
+        // @loc mex_filter.hydro:75
             t0 = mem64[stack + frame.l7]
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l8]
@@ -591,7 +591,7 @@ vpos_decode:
             t0 = mem64[stack + frame.e0]
             t0 |= t1
             mem64[stack + frame.l9] = t0
-        // @loc src/mex_filter.hydro:76
+        // @loc mex_filter.hydro:76
             addr_stack @t1, frame.l3
             t0 = mem16[t1 + r_s0 * 2]
             t1 = mem64[stack + frame.l9]
@@ -599,11 +599,11 @@ vpos_decode:
             t0 = zext16(t0)
             t0 = zext16(t0)
             r_s1 := t0
-        // @loc src/mex_filter.hydro:77
+        // @loc mex_filter.hydro:77
             t0 := r_s1
             addr_stack @t1, frame.l3
             mem16[t1 + r_s0 * 2] = t0
-        // @loc src/mex_filter.hydro:78
+        // @loc mex_filter.hydro:78
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s4
@@ -622,7 +622,7 @@ vpos_decode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:79
+        // @loc mex_filter.hydro:79
             t0 = mem64[stack + frame.l1]
             mem64[stack + frame.e0] = t0
             t0 := r_s4
@@ -643,11 +643,11 @@ vpos_decode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:80
+        // @loc mex_filter.hydro:80
             r_s0 += 1
             goto .L14
             .L15:
-        // @loc src/mex_filter.hydro:82
+        // @loc mex_filter.hydro:82
             r_s2 += 1
             goto .L12
             .L13:
@@ -656,14 +656,14 @@ vpos_decode:
         ret
     end
 
-// @hydro-local mverts_u16_encode src const*u8 src/mex_filter.hydro 87 1 3 0 8 7
-// @hydro-local mverts_u16_encode dst *u8 src/mex_filter.hydro 87 1 4 0 8 7
-// @hydro-local mverts_u16_encode count usize src/mex_filter.hydro 87 0 0 0 8 3
-// @hydro-local mverts_u16_encode prev u16 src/mex_filter.hydro 88 0 0 8 2 2
-// @hydro-local mverts_u16_encode i usize src/mex_filter.hydro 89 1 0 0 8 6
-// @hydro-local mverts_u16_encode cur u16 src/mex_filter.hydro 91 1 1 0 2 6
-// @hydro-local mverts_u16_encode delta u16 src/mex_filter.hydro 92 1 2 0 2 6
-// @loc src/mex_filter.hydro:87
+// @hydro-local mverts_u16_encode src const*u8 mex_filter.hydro 87 1 3 0 8 7
+// @hydro-local mverts_u16_encode dst *u8 mex_filter.hydro 87 1 4 0 8 7
+// @hydro-local mverts_u16_encode count usize mex_filter.hydro 87 0 0 0 8 3
+// @hydro-local mverts_u16_encode prev u16 mex_filter.hydro 88 0 0 8 2 2
+// @hydro-local mverts_u16_encode i usize mex_filter.hydro 89 1 0 0 8 6
+// @hydro-local mverts_u16_encode cur u16 mex_filter.hydro 91 1 1 0 2 6
+// @hydro-local mverts_u16_encode delta u16 mex_filter.hydro 92 1 2 0 2 6
+// @loc mex_filter.hydro:87
 align 4
 mverts_u16_encode:
     do
@@ -675,18 +675,18 @@ mverts_u16_encode:
             r_s3 := a0
             r_s4 := a1
             mem64[stack + frame.l2] = a2
-        // @loc src/mex_filter.hydro:88
+        // @loc mex_filter.hydro:88
             t0 = 0
             mem64[stack + frame.l3] = t0
-        // @loc src/mex_filter.hydro:89
+        // @loc mex_filter.hydro:89
             r_s0 = 0
-        // @loc src/mex_filter.hydro:90
+        // @loc mex_filter.hydro:90
             .L16:
             t0 = mem64[stack + frame.l2]
             if r_s0 >=u t0 then
                 goto .L17
             end
-        // @loc src/mex_filter.hydro:91
+        // @loc mex_filter.hydro:91
             t0 := r_s0
             t0 <<= 1
             t0 = mem8[r_s3 + t0]
@@ -703,23 +703,23 @@ mverts_u16_encode:
             t0 = mem64[stack + frame.e0]
             t0 |= t1
             r_s1 := t0
-        // @loc src/mex_filter.hydro:92
+        // @loc mex_filter.hydro:92
             t0 := r_s1
             t1 = mem64[stack + frame.l3]
             t0 -= t1
             t0 = zext16(t0)
             t0 = zext16(t0)
             r_s2 := t0
-        // @loc src/mex_filter.hydro:93
+        // @loc mex_filter.hydro:93
             t0 := r_s1
             mem64[stack + frame.l3] = t0
-        // @loc src/mex_filter.hydro:94
+        // @loc mex_filter.hydro:94
             t0 := r_s2
             t1 = 255
             t0 &= t1
             t0 = zext8(t0)
             mem8[r_s4 + r_s0] = t0
-        // @loc src/mex_filter.hydro:95
+        // @loc mex_filter.hydro:95
             t0 := r_s4
             mem64[stack + frame.e0] = t0
             t0 = mem64[stack + frame.l2]
@@ -734,7 +734,7 @@ mverts_u16_encode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:96
+        // @loc mex_filter.hydro:96
             r_s0 += 1
             goto .L16
             .L17:
@@ -743,14 +743,14 @@ mverts_u16_encode:
         ret
     end
 
-// @hydro-local mverts_u16_decode src const*u8 src/mex_filter.hydro 100 1 2 0 8 7
-// @hydro-local mverts_u16_decode dst *u8 src/mex_filter.hydro 100 1 3 0 8 7
-// @hydro-local mverts_u16_decode count usize src/mex_filter.hydro 100 1 4 0 8 7
-// @hydro-local mverts_u16_decode prev u16 src/mex_filter.hydro 101 0 0 0 2 2
-// @hydro-local mverts_u16_decode i usize src/mex_filter.hydro 102 1 0 0 8 6
-// @hydro-local mverts_u16_decode delta u16 src/mex_filter.hydro 104 0 0 8 2 2
-// @hydro-local mverts_u16_decode cur u16 src/mex_filter.hydro 105 1 1 0 2 6
-// @loc src/mex_filter.hydro:100
+// @hydro-local mverts_u16_decode src const*u8 mex_filter.hydro 100 1 2 0 8 7
+// @hydro-local mverts_u16_decode dst *u8 mex_filter.hydro 100 1 3 0 8 7
+// @hydro-local mverts_u16_decode count usize mex_filter.hydro 100 1 4 0 8 7
+// @hydro-local mverts_u16_decode prev u16 mex_filter.hydro 101 0 0 0 2 2
+// @hydro-local mverts_u16_decode i usize mex_filter.hydro 102 1 0 0 8 6
+// @hydro-local mverts_u16_decode delta u16 mex_filter.hydro 104 0 0 8 2 2
+// @hydro-local mverts_u16_decode cur u16 mex_filter.hydro 105 1 1 0 2 6
+// @loc mex_filter.hydro:100
 align 4
 mverts_u16_decode:
     do
@@ -762,17 +762,17 @@ mverts_u16_decode:
             r_s2 := a0
             r_s3 := a1
             r_s4 := a2
-        // @loc src/mex_filter.hydro:101
+        // @loc mex_filter.hydro:101
             t0 = 0
             mem64[stack + frame.l3] = t0
-        // @loc src/mex_filter.hydro:102
+        // @loc mex_filter.hydro:102
             r_s0 = 0
-        // @loc src/mex_filter.hydro:103
+        // @loc mex_filter.hydro:103
             .L18:
             if r_s0 >=u r_s4 then
                 goto .L19
             end
-        // @loc src/mex_filter.hydro:104
+        // @loc mex_filter.hydro:104
             t0 = mem8[r_s2 + r_s0]
             t0 = zext16(t0)
             mem64[stack + frame.e0] = t0
@@ -786,17 +786,17 @@ mverts_u16_decode:
             t0 = mem64[stack + frame.e0]
             t0 |= t1
             mem64[stack + frame.l5] = t0
-        // @loc src/mex_filter.hydro:105
+        // @loc mex_filter.hydro:105
             t0 = mem64[stack + frame.l3]
             t1 = mem64[stack + frame.l5]
             t0 += t1
             t0 = zext16(t0)
             t0 = zext16(t0)
             r_s1 := t0
-        // @loc src/mex_filter.hydro:106
+        // @loc mex_filter.hydro:106
             t0 := r_s1
             mem64[stack + frame.l3] = t0
-        // @loc src/mex_filter.hydro:107
+        // @loc mex_filter.hydro:107
             t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -810,7 +810,7 @@ mverts_u16_decode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:108
+        // @loc mex_filter.hydro:108
             t0 := r_s3
             mem64[stack + frame.e0] = t0
             t0 := r_s0
@@ -826,7 +826,7 @@ mverts_u16_decode:
             t0 = zext8(t0)
             t1 = mem64[stack + frame.e0]
             mem8[t1] = t0
-        // @loc src/mex_filter.hydro:109
+        // @loc mex_filter.hydro:109
             r_s0 += 1
             goto .L18
             .L19:
@@ -835,13 +835,13 @@ mverts_u16_decode:
         ret
     end
 
-// @hydro-local mtris_u8_encode src const*u8 src/mex_filter.hydro 114 1 3 0 8 7
-// @hydro-local mtris_u8_encode dst *u8 src/mex_filter.hydro 114 1 4 0 8 7
-// @hydro-local mtris_u8_encode len usize src/mex_filter.hydro 114 0 0 0 8 3
-// @hydro-local mtris_u8_encode prev u8 src/mex_filter.hydro 115 1 2 0 1 6
-// @hydro-local mtris_u8_encode i usize src/mex_filter.hydro 116 1 0 0 8 6
-// @hydro-local mtris_u8_encode cur u8 src/mex_filter.hydro 118 1 1 0 1 6
-// @loc src/mex_filter.hydro:114
+// @hydro-local mtris_u8_encode src const*u8 mex_filter.hydro 114 1 3 0 8 7
+// @hydro-local mtris_u8_encode dst *u8 mex_filter.hydro 114 1 4 0 8 7
+// @hydro-local mtris_u8_encode len usize mex_filter.hydro 114 0 0 0 8 3
+// @hydro-local mtris_u8_encode prev u8 mex_filter.hydro 115 1 2 0 1 6
+// @hydro-local mtris_u8_encode i usize mex_filter.hydro 116 1 0 0 8 6
+// @hydro-local mtris_u8_encode cur u8 mex_filter.hydro 118 1 1 0 1 6
+// @loc mex_filter.hydro:114
 align 4
 mtris_u8_encode:
     do
@@ -853,28 +853,28 @@ mtris_u8_encode:
             r_s3 := a0
             r_s4 := a1
             mem64[stack + frame.l2] = a2
-        // @loc src/mex_filter.hydro:115
+        // @loc mex_filter.hydro:115
             r_s2 = 0
-        // @loc src/mex_filter.hydro:116
+        // @loc mex_filter.hydro:116
             r_s0 = 0
-        // @loc src/mex_filter.hydro:117
+        // @loc mex_filter.hydro:117
             .L20:
             t0 = mem64[stack + frame.l2]
             if r_s0 >=u t0 then
                 goto .L21
             end
-        // @loc src/mex_filter.hydro:118
+        // @loc mex_filter.hydro:118
             t0 = mem8[r_s3 + r_s0]
             r_s1 := t0
-        // @loc src/mex_filter.hydro:119
+        // @loc mex_filter.hydro:119
             t0 := r_s1
             t0 -= r_s2
             t0 = zext8(t0)
             t0 = zext8(t0)
             mem8[r_s4 + r_s0] = t0
-        // @loc src/mex_filter.hydro:120
+        // @loc mex_filter.hydro:120
             r_s2 := r_s1
-        // @loc src/mex_filter.hydro:121
+        // @loc mex_filter.hydro:121
             r_s0 += 1
             goto .L20
             .L21:
@@ -883,13 +883,13 @@ mtris_u8_encode:
         ret
     end
 
-// @hydro-local mtris_u8_decode src const*u8 src/mex_filter.hydro 125 1 3 0 8 7
-// @hydro-local mtris_u8_decode dst *u8 src/mex_filter.hydro 125 1 4 0 8 7
-// @hydro-local mtris_u8_decode len usize src/mex_filter.hydro 125 0 0 0 8 3
-// @hydro-local mtris_u8_decode prev u8 src/mex_filter.hydro 126 1 2 0 1 6
-// @hydro-local mtris_u8_decode i usize src/mex_filter.hydro 127 1 0 0 8 6
-// @hydro-local mtris_u8_decode cur u8 src/mex_filter.hydro 129 1 1 0 1 6
-// @loc src/mex_filter.hydro:125
+// @hydro-local mtris_u8_decode src const*u8 mex_filter.hydro 125 1 3 0 8 7
+// @hydro-local mtris_u8_decode dst *u8 mex_filter.hydro 125 1 4 0 8 7
+// @hydro-local mtris_u8_decode len usize mex_filter.hydro 125 0 0 0 8 3
+// @hydro-local mtris_u8_decode prev u8 mex_filter.hydro 126 1 2 0 1 6
+// @hydro-local mtris_u8_decode i usize mex_filter.hydro 127 1 0 0 8 6
+// @hydro-local mtris_u8_decode cur u8 mex_filter.hydro 129 1 1 0 1 6
+// @loc mex_filter.hydro:125
 align 4
 mtris_u8_decode:
     do
@@ -901,17 +901,17 @@ mtris_u8_decode:
             r_s3 := a0
             r_s4 := a1
             mem64[stack + frame.l2] = a2
-        // @loc src/mex_filter.hydro:126
+        // @loc mex_filter.hydro:126
             r_s2 = 0
-        // @loc src/mex_filter.hydro:127
+        // @loc mex_filter.hydro:127
             r_s0 = 0
-        // @loc src/mex_filter.hydro:128
+        // @loc mex_filter.hydro:128
             .L22:
             t0 = mem64[stack + frame.l2]
             if r_s0 >=u t0 then
                 goto .L23
             end
-        // @loc src/mex_filter.hydro:129
+        // @loc mex_filter.hydro:129
             t0 := r_s2
             mem64[stack + frame.e0] = t0
             t0 = mem8[r_s3 + r_s0]
@@ -921,12 +921,12 @@ mtris_u8_decode:
             t0 = zext8(t0)
             t0 = zext8(t0)
             r_s1 := t0
-        // @loc src/mex_filter.hydro:130
+        // @loc mex_filter.hydro:130
             t0 := r_s1
             mem8[r_s4 + r_s0] = t0
-        // @loc src/mex_filter.hydro:131
+        // @loc mex_filter.hydro:131
             r_s2 := r_s1
-        // @loc src/mex_filter.hydro:132
+        // @loc mex_filter.hydro:132
             r_s0 += 1
             goto .L22
             .L23:
@@ -935,12 +935,12 @@ mtris_u8_decode:
         ret
     end
 
-// @hydro-local ranges_overlap src const*u8 src/mex_filter.hydro 136 1 3 0 8 7
-// @hydro-local ranges_overlap dst *u8 src/mex_filter.hydro 136 1 4 0 8 7
-// @hydro-local ranges_overlap len usize src/mex_filter.hydro 136 1 2 0 8 7
-// @hydro-local ranges_overlap sa usize src/mex_filter.hydro 137 1 0 0 8 6
-// @hydro-local ranges_overlap da usize src/mex_filter.hydro 138 1 1 0 8 6
-// @loc src/mex_filter.hydro:136
+// @hydro-local ranges_overlap src const*u8 mex_filter.hydro 136 1 3 0 8 7
+// @hydro-local ranges_overlap dst *u8 mex_filter.hydro 136 1 4 0 8 7
+// @hydro-local ranges_overlap len usize mex_filter.hydro 136 1 2 0 8 7
+// @hydro-local ranges_overlap sa usize mex_filter.hydro 137 1 0 0 8 6
+// @hydro-local ranges_overlap da usize mex_filter.hydro 138 1 1 0 8 6
+// @loc mex_filter.hydro:136
 align 4
 ranges_overlap:
     do
@@ -952,21 +952,21 @@ ranges_overlap:
             r_s3 := a0
             r_s4 := a1
             r_s2 := a2
-        // @loc src/mex_filter.hydro:137
+        // @loc mex_filter.hydro:137
             t0 := r_s3
             r_s0 := t0
-        // @loc src/mex_filter.hydro:138
+        // @loc mex_filter.hydro:138
             t0 := r_s4
             r_s1 := t0
-        // @loc src/mex_filter.hydro:139
+        // @loc mex_filter.hydro:139
             if r_s0 == r_s1 then
             t0 = 1
             r0 := t0
             goto .ret
             end
-        // @loc src/mex_filter.hydro:140
+        // @loc mex_filter.hydro:140
             if r_s0 <u r_s1 then
-        // @loc src/mex_filter.hydro:141
+        // @loc mex_filter.hydro:141
             t0 := r_s1
             t0 -= r_s0
             t1 := r_s2
@@ -977,7 +977,7 @@ ranges_overlap:
             end
             r0 := t0
             else
-        // @loc src/mex_filter.hydro:143
+        // @loc mex_filter.hydro:143
             t0 := r_s0
             t0 -= r_s1
             t1 := r_s2
@@ -993,13 +993,13 @@ ranges_overlap:
         ret
     end
 
-// @hydro-local mex_filter_encode stream_kind u32 src/mex_filter.hydro 147 1 3 0 4 7
-// @hydro-local mex_filter_encode src const*u8 src/mex_filter.hydro 147 1 1 0 8 7
-// @hydro-local mex_filter_encode len usize src/mex_filter.hydro 147 1 0 0 8 7
-// @hydro-local mex_filter_encode dst *u8 src/mex_filter.hydro 147 1 2 0 8 7
-// @hydro-local mex_filter_encode dst_cap usize src/mex_filter.hydro 147 1 4 0 8 7
-// @hydro-local mex_filter_encode _p *u8 src/mex_filter.hydro 174 0 0 0 8 2
-// @loc src/mex_filter.hydro:147
+// @hydro-local mex_filter_encode stream_kind u32 mex_filter.hydro 147 1 3 0 4 7
+// @hydro-local mex_filter_encode src const*u8 mex_filter.hydro 147 1 1 0 8 7
+// @hydro-local mex_filter_encode len usize mex_filter.hydro 147 1 0 0 8 7
+// @hydro-local mex_filter_encode dst *u8 mex_filter.hydro 147 1 2 0 8 7
+// @hydro-local mex_filter_encode dst_cap usize mex_filter.hydro 147 1 4 0 8 7
+// @hydro-local mex_filter_encode _p *u8 mex_filter.hydro 174 0 0 0 8 2
+// @loc mex_filter.hydro:147
 align 4
 mex_filter_encode:
     do
@@ -1021,9 +1021,9 @@ mex_filter_encode:
             r_s1 := a1
             r_s0 := a2
             r_s2 := a3
-        // @loc src/mex_filter.hydro:148
+        // @loc mex_filter.hydro:148
             if r_s0 >u r_s4 then
-        // @loc src/mex_filter.hydro:149
+        // @loc mex_filter.hydro:149
             t0 = 0
             mem64[stack + frame.e0] = t0
             movi @t0, 18446744073709551610
@@ -1031,9 +1031,9 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:151
+        // @loc mex_filter.hydro:151
             if r_s0 == 0 then
-        // @loc src/mex_filter.hydro:152
+        // @loc mex_filter.hydro:152
             t0 = 0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1041,14 +1041,14 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:154
+        // @loc mex_filter.hydro:154
             a0 := r_s1
             a1 := r_s2
             a2 := r_s0
             invoke ranges_overlap
             t0 := r0
             if t0 ~= 0 then
-        // @loc src/mex_filter.hydro:155
+        // @loc mex_filter.hydro:155
             t0 = 0
             mem64[stack + frame.e0] = t0
             movi @t0, 18446744073709551615
@@ -1056,7 +1056,7 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:158
+        // @loc mex_filter.hydro:158
             if r_s3 ~= 2 then
                 goto .L24
             end
@@ -1066,7 +1066,7 @@ mex_filter_encode:
             if t0 ~= 0 then
                 goto .L24
             end
-        // @loc src/mex_filter.hydro:159
+        // @loc mex_filter.hydro:159
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1077,7 +1077,7 @@ mex_filter_encode:
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             invoke vpos_encode
-        // @loc src/mex_filter.hydro:160
+        // @loc mex_filter.hydro:160
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1085,7 +1085,7 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .L25
             .L24:
-        // @loc src/mex_filter.hydro:161
+        // @loc mex_filter.hydro:161
             if r_s3 ~= 3 then
                 goto .L26
             end
@@ -1095,7 +1095,7 @@ mex_filter_encode:
             if t0 ~= 0 then
                 goto .L26
             end
-        // @loc src/mex_filter.hydro:162
+        // @loc mex_filter.hydro:162
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1108,7 +1108,7 @@ mex_filter_encode:
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             invoke transpose_encode
-        // @loc src/mex_filter.hydro:163
+        // @loc mex_filter.hydro:163
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1116,7 +1116,7 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .L27
             .L26:
-        // @loc src/mex_filter.hydro:164
+        // @loc mex_filter.hydro:164
             if r_s3 ~= 7 then
                 goto .L28
             end
@@ -1126,7 +1126,7 @@ mex_filter_encode:
             if t0 ~= 0 then
                 goto .L28
             end
-        // @loc src/mex_filter.hydro:165
+        // @loc mex_filter.hydro:165
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1137,7 +1137,7 @@ mex_filter_encode:
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             invoke mverts_u16_encode
-        // @loc src/mex_filter.hydro:166
+        // @loc mex_filter.hydro:166
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1145,26 +1145,26 @@ mex_filter_encode:
             r0 = mem64[stack + frame.e0]
             goto .L29
             .L28:
-        // @loc src/mex_filter.hydro:167
+        // @loc mex_filter.hydro:167
             if r_s3 == 8 then
-        // @loc src/mex_filter.hydro:168
+        // @loc mex_filter.hydro:168
             a0 := r_s1
             a1 := r_s2
             a2 := r_s0
             invoke mtris_u8_encode
-        // @loc src/mex_filter.hydro:169
+        // @loc mex_filter.hydro:169
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
             else
-        // @loc src/mex_filter.hydro:170
+        // @loc mex_filter.hydro:170
             t0 := r_s0
             t1 = 3
             t0 &= t1
             if t0 == 0 then
-        // @loc src/mex_filter.hydro:171
+        // @loc mex_filter.hydro:171
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1177,21 +1177,21 @@ mex_filter_encode:
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             invoke transpose_encode
-        // @loc src/mex_filter.hydro:172
+        // @loc mex_filter.hydro:172
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
             else
-        // @loc src/mex_filter.hydro:174
+        // @loc mex_filter.hydro:174
             a0 := r_s2
             a1 := r_s1
             a2 := r_s0
             invoke smem.copy
             t0 := r0
             mem64[stack + frame.l5] = t0
-        // @loc src/mex_filter.hydro:175
+        // @loc mex_filter.hydro:175
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1207,13 +1207,13 @@ mex_filter_encode:
         ret
     end
 
-// @hydro-local mex_filter_decode stream_kind u32 src/mex_filter.hydro 179 1 3 0 4 7
-// @hydro-local mex_filter_decode src const*u8 src/mex_filter.hydro 179 1 1 0 8 7
-// @hydro-local mex_filter_decode len usize src/mex_filter.hydro 179 1 0 0 8 7
-// @hydro-local mex_filter_decode dst *u8 src/mex_filter.hydro 179 1 2 0 8 7
-// @hydro-local mex_filter_decode dst_cap usize src/mex_filter.hydro 179 1 4 0 8 7
-// @hydro-local mex_filter_decode _p *u8 src/mex_filter.hydro 206 0 0 0 8 2
-// @loc src/mex_filter.hydro:179
+// @hydro-local mex_filter_decode stream_kind u32 mex_filter.hydro 179 1 3 0 4 7
+// @hydro-local mex_filter_decode src const*u8 mex_filter.hydro 179 1 1 0 8 7
+// @hydro-local mex_filter_decode len usize mex_filter.hydro 179 1 0 0 8 7
+// @hydro-local mex_filter_decode dst *u8 mex_filter.hydro 179 1 2 0 8 7
+// @hydro-local mex_filter_decode dst_cap usize mex_filter.hydro 179 1 4 0 8 7
+// @hydro-local mex_filter_decode _p *u8 mex_filter.hydro 206 0 0 0 8 2
+// @loc mex_filter.hydro:179
 align 4
 mex_filter_decode:
     do
@@ -1235,9 +1235,9 @@ mex_filter_decode:
             r_s1 := a1
             r_s0 := a2
             r_s2 := a3
-        // @loc src/mex_filter.hydro:180
+        // @loc mex_filter.hydro:180
             if r_s0 >u r_s4 then
-        // @loc src/mex_filter.hydro:181
+        // @loc mex_filter.hydro:181
             t0 = 0
             mem64[stack + frame.e0] = t0
             movi @t0, 18446744073709551610
@@ -1245,9 +1245,9 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:183
+        // @loc mex_filter.hydro:183
             if r_s0 == 0 then
-        // @loc src/mex_filter.hydro:184
+        // @loc mex_filter.hydro:184
             t0 = 0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1255,14 +1255,14 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:186
+        // @loc mex_filter.hydro:186
             a0 := r_s1
             a1 := r_s2
             a2 := r_s0
             invoke ranges_overlap
             t0 := r0
             if t0 ~= 0 then
-        // @loc src/mex_filter.hydro:187
+        // @loc mex_filter.hydro:187
             t0 = 0
             mem64[stack + frame.e0] = t0
             movi @t0, 18446744073709551615
@@ -1270,7 +1270,7 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .ret
             end
-        // @loc src/mex_filter.hydro:190
+        // @loc mex_filter.hydro:190
             if r_s3 ~= 2 then
                 goto .L30
             end
@@ -1280,7 +1280,7 @@ mex_filter_decode:
             if t0 ~= 0 then
                 goto .L30
             end
-        // @loc src/mex_filter.hydro:191
+        // @loc mex_filter.hydro:191
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1291,7 +1291,7 @@ mex_filter_decode:
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             invoke vpos_decode
-        // @loc src/mex_filter.hydro:192
+        // @loc mex_filter.hydro:192
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1299,7 +1299,7 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .L31
             .L30:
-        // @loc src/mex_filter.hydro:193
+        // @loc mex_filter.hydro:193
             if r_s3 ~= 3 then
                 goto .L32
             end
@@ -1309,7 +1309,7 @@ mex_filter_decode:
             if t0 ~= 0 then
                 goto .L32
             end
-        // @loc src/mex_filter.hydro:194
+        // @loc mex_filter.hydro:194
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1322,7 +1322,7 @@ mex_filter_decode:
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             invoke transpose_decode
-        // @loc src/mex_filter.hydro:195
+        // @loc mex_filter.hydro:195
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1330,7 +1330,7 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .L33
             .L32:
-        // @loc src/mex_filter.hydro:196
+        // @loc mex_filter.hydro:196
             if r_s3 ~= 7 then
                 goto .L34
             end
@@ -1340,7 +1340,7 @@ mex_filter_decode:
             if t0 ~= 0 then
                 goto .L34
             end
-        // @loc src/mex_filter.hydro:197
+        // @loc mex_filter.hydro:197
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1351,7 +1351,7 @@ mex_filter_decode:
             a0 = mem64[stack + frame.e0]
             a1 = mem64[stack + frame.e1]
             invoke mverts_u16_decode
-        // @loc src/mex_filter.hydro:198
+        // @loc mex_filter.hydro:198
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1359,26 +1359,26 @@ mex_filter_decode:
             r0 = mem64[stack + frame.e0]
             goto .L35
             .L34:
-        // @loc src/mex_filter.hydro:199
+        // @loc mex_filter.hydro:199
             if r_s3 == 8 then
-        // @loc src/mex_filter.hydro:200
+        // @loc mex_filter.hydro:200
             a0 := r_s1
             a1 := r_s2
             a2 := r_s0
             invoke mtris_u8_decode
-        // @loc src/mex_filter.hydro:201
+        // @loc mex_filter.hydro:201
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
             else
-        // @loc src/mex_filter.hydro:202
+        // @loc mex_filter.hydro:202
             t0 := r_s0
             t1 = 3
             t0 &= t1
             if t0 == 0 then
-        // @loc src/mex_filter.hydro:203
+        // @loc mex_filter.hydro:203
             t0 := r_s1
             mem64[stack + frame.e0] = t0
             t0 := r_s2
@@ -1391,21 +1391,21 @@ mex_filter_decode:
             a1 = mem64[stack + frame.e1]
             a2 = mem64[stack + frame.e2]
             invoke transpose_decode
-        // @loc src/mex_filter.hydro:204
+        // @loc mex_filter.hydro:204
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
             r1 := t0
             r0 = mem64[stack + frame.e0]
             else
-        // @loc src/mex_filter.hydro:206
+        // @loc mex_filter.hydro:206
             a0 := r_s2
             a1 := r_s1
             a2 := r_s0
             invoke smem.copy
             t0 := r0
             mem64[stack + frame.l5] = t0
-        // @loc src/mex_filter.hydro:207
+        // @loc mex_filter.hydro:207
             t0 := r_s0
             mem64[stack + frame.e0] = t0
             t0 = 0
@@ -1425,8 +1425,8 @@ end
 
 // @hydro-provenance v1
 // @hydro-tool ver=0.1.0 commit=dev blake3=5abb370a78a4aa33746612c852d2134ac341ed4f0044608e4f542262660ee4b0 target=portable
-// @hydro-input kind=asm path=mex/mex.asm ver=1.0.0 blake3=8d1638a3460a5fe059cf214e7134e0bd2216ae7711ad258e156dc29c599b938f
-// @hydro-input kind=asm path=mex/mex_mat.asm ver=1.0.0 blake3=e96ad0a2d4c1af57a0026929ed537eba607e16302b957501b9db4a162bafea20
+// @hydro-input kind=asm path=mex/mex.asm ver=1.0.0 blake3=755f9505a264888d1f4be48cd9953c61058bdddaee341d962ace38d92af1b3c9
+// @hydro-input kind=asm path=mex/mex_mat.asm ver=1.0.0 blake3=b1ed4d884d32da19e55e830aef070b67374d9f6cce4e62c66dedee3d138feb79
 // @hydro-input kind=hydro path=mex_filter.hydro ver=1.0.0 blake3=b9c8487f549b7852b8f836c14c3eb08c73331820bcacb9cd58a55f1b170d3803
 // @hydro-input kind=asm path=std/crypto/blake3.asm ver=1.0.0 blake3=0936229834634012cfe0949e97e3976a03e6e1ef99e77540fecd0c17f1b2cd22
 // @hydro-input kind=asm path=std/hash/crc32c.asm ver=1.0.0 blake3=bfc8a3740f7f317def37ab7d8f4777a8d148d827b01d76897543fe509ce4342e

@@ -135,6 +135,15 @@ Two vertices on opposite sides of a `MexVertexChunk` boundary representing the s
 - No duplicate `MexTextureRef.slot_index` within any material's texture reference range; valid `blend_src_factor`/`blend_dst_factor` (`<= 18`), `tint_channel_mask <= 0x0F`, NUL-terminated `name_str_off` (when non-zero), and in-bounds `detail_str_off + detail_str_len <= len`.
 - Zero unknown flag bits in every header and descriptor.
 
+### 4.1 Generalized Multi-Layer Material Blending (`MEX_MAT_F_LAYER_BLEND`)
+
+When `MEX_MAT_F_LAYER_BLEND` (`1 << 12`) is set in `MexMaterialParams.material_flags`, the bindless texture slots carry a generalized multi-layer blend contract (while `MexMaterialParams` remains exact `128 B`):
+- `MEX_TEX_SLOT_ALBEDO (0)`: Layer 0 Albedo (sRGB, e.g. `BC7`).
+- `MEX_TEX_SLOT_AUX_TSEQ (7)`: Layer 1 Albedo (sRGB, e.g. `BC7`).
+- `MEX_TEX_SLOT_TINT_MASK (4)`: Linear Blend Mask (`R` channel in `[0, 1]`, linear color space, e.g. `BC4` or `RGBA8`).
+- `MEX_TEX_SLOT_DETAIL_COAT (5)`: Optional Macro Detail Overlay (evaluated as `MODULATE2X` when `MEX_MAT_F_MODULATE2X` is also set).
+- `MEX_TEX_SLOT_NORMAL (1)` / `MEX_TEX_SLOT_MRAO (2)`: Optional Layer 0 / Layer 1 tangent-space normals (linear, e.g. `BC5`).
+
 ---
 
 ## 5. Reversible Pre-Filter (`mex_filter`)

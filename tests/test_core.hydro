@@ -729,7 +729,26 @@ export function test_adversarial_matrix(arena: *u8, arena_sz: usize): i32
     if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 312 end
 
     mmat.mex_mat_params_default(&mp)
-    mp.material_flags = 0x1000 // unknown flag bit
+    mp.material_flags = mmat.MEX_MAT_F_LAYER_BLEND | mmat.MEX_MAT_F_MODULATE2X
+    if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_OK then return 313 end
+
+    // Build and validate MATS with MEX_MAT_F_LAYER_BLEND | MEX_MAT_F_MODULATE2X
+    local lb_slot: mmat.MexMaterialSlotDesc
+    _p = smem.zero((&lb_slot) as *u8, sizeof(mmat.MexMaterialSlotDesc))
+    lb_slot.cull_mode = 1
+    lb_slot.color_write_mask = 0x0F
+    lb_slot.depth_flags = 0x03
+    local lb_mbi: mmat.MexMatsBuildInput
+    _p = smem.zero((&lb_mbi) as *u8, sizeof(mmat.MexMatsBuildInput))
+    lb_mbi.material_count = 1
+    lb_mbi.slots = &lb_slot
+    lb_mbi.params = &mp
+    local lb_sz, lb_rc = mmat.mex_build_mats(&lb_mbi, bin_buf, 4096)
+    if lb_rc ~= mex.MEX_OK then return 313 end
+    if mmat.mex_validate_mats(bin_buf, lb_sz) ~= mex.MEX_OK then return 313 end
+
+    mmat.mex_mat_params_default(&mp)
+    mp.material_flags = 1 << 13 // unknown flag bit
     if mmat.mex_validate_material_params(&mp, 0) ~= mex.MEX_ERR_INVAL then return 313 end
 
     // Case 6: UTF-8 BOM in .mex -> MEX_ERR_SYNTAX

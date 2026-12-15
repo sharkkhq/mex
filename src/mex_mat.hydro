@@ -32,7 +32,7 @@ export const MEX_SHADE_UNLIT_EMISSIVE:  u32 = 4
 export const MEX_SHADE_SKIN_SSS:        u32 = 5
 export const MEX_SHADE_MAX:             u32 = 5
 
-// MexMaterialParams.material_flags (unknown bits > 0x0FFF -> MEX_ERR_INVAL)
+// MexMaterialParams.material_flags (unknown bits > 0x1FFF -> MEX_ERR_INVAL)
 export const MEX_MAT_F_DOUBLE_SIDED:     u32 = 1 << 0
 export const MEX_MAT_F_UNLIT:            u32 = 1 << 1
 export const MEX_MAT_F_ALPHA_MODE_SHIFT: u32 = 2
@@ -45,7 +45,8 @@ export const MEX_MAT_F_REFLECT_PLANAR:   u32 = 1 << 8
 export const MEX_MAT_F_VERTEX_COLOR:     u32 = 1 << 9
 export const MEX_MAT_F_FOG_BLACK_ADD:    u32 = 1 << 10
 export const MEX_MAT_F_CLEARCOAT:        u32 = 1 << 11
-export const MEX_MAT_F_KNOWN_MASK:       u32 = 0x00000FFF
+export const MEX_MAT_F_LAYER_BLEND:      u32 = 1 << 12
+export const MEX_MAT_F_KNOWN_MASK:       u32 = 0x00001FFF
 
 // Canonical tex_bindless_idx[0..7] slot indices
 export const MEX_TEX_SLOT_ALBEDO:      u32 = 0
